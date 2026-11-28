@@ -21,8 +21,15 @@ FORBIDDEN_EXTRA = {
     *range(0xFE00, 0xFE0F),  # variation selectors 1-15
     *range(0xE0100, 0xE01F0),  # variation selectors supplement
     0x180B, 0x180C, 0x180D, 0x180F,  # Mongolian free variation selectors (category Mn)
+    0x034F,  # combining grapheme joiner (category Mn, renders as nothing)
+    0x17B4, 0x17B5,  # Khmer inherent vowels AQ/AA (category Mn, render as nothing)
+    0x2800,  # Braille pattern blank (category So, looks like a space)
+    0x1D159,  # musical symbol null notehead (category So, renders as nothing)
 }
 EMOJI_VS = 0xFE0F  # allowed only directly after a symbol (emoji presentation)
+# Files without suffix that are binary on purpose (repo-relative POSIX paths). Empty on purpose: any other file
+# without suffix (LICENSE, .gitignore, Makefile, ...) is text, so a NUL byte there is reported like in a .md file.
+BINARY_WITHOUT_SUFFIX: set[str] = set()
 
 
 def forbidden(ch: str, prev: str | None) -> bool:
@@ -76,6 +83,9 @@ def test_detector_finds_hidden_characters():
     assert find_hidden("text" + chr(0xE0100)) == [(1, 0xE0100)]
     assert find_hidden("A" + chr(0xFE0F)) == [(1, 0xFE0F)]
     assert find_hidden("mn" + chr(0x180B) + chr(0x180F)) == [(1, 0x180B), (1, 0x180F)]
+    assert find_hidden("cgj" + chr(0x034F) + "khmer" + chr(0x17B4) + chr(0x17B5)) == [
+        (1, 0x034F), (1, 0x17B4), (1, 0x17B5)]
+    assert find_hidden("blank" + chr(0x2800) + "note" + chr(0x1D159)) == [(1, 0x2800), (1, 0x1D159)]
 
 
 def test_emoji_presentation_selector_is_allowed():
@@ -94,25 +104,43 @@ def test_files_without_suffix_are_checked():
 
 
 def scan_file(path: Path) -> list[str]:
-    """Problems in one file. A NUL byte only marks a binary file when the file has no suffix (e.g. a stray
-    binary without extension); in a known text suffix it is itself a problem, so it cannot hide what follows."""
+    """Problems in one file. A NUL byte is itself a problem in every checked file, with or without suffix, and
+    the text around it is still checked, so a NUL cannot hide what follows. Only paths in BINARY_WITHOUT_SUFFIX
+    are skipped."""
     data = path.read_bytes()
     rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+    if path.suffix == "" and Path(rel).as_posix() in BINARY_WITHOUT_SUFFIX:
+        return []
+    problems = []
     if b"\0" in data:
         if path.suffix == "":
-            return []
-        return [f"{rel}: NUL byte in a text file"]
+            problems.append(f"{rel}: NUL byte in a file without suffix (binary? see BINARY_WITHOUT_SUFFIX)")
+        else:
+            problems.append(f"{rel}: NUL byte in a text file")
     text = data.decode("utf-8", errors="replace")
-    return [f"{rel}:{line_no} {describe(line_no, cp)}" for line_no, cp in find_hidden(text)]
+    return problems + [f"{rel}:{line_no} {describe(line_no, cp)}" for line_no, cp in find_hidden(text)]
 
 
 def test_nul_does_not_hide_text(tmp_path):
     f = tmp_path / "x.md"
     f.write_bytes(b"visible\x00" + chr(0x202E).encode("utf-8") + b"hidden")
-    assert scan_file(f) == [f"{f}: NUL byte in a text file"]
-    g = tmp_path / "blob"
-    g.write_bytes(b"\x00\x01\x02")
-    assert scan_file(g) == []
+    assert scan_file(f) == [f"{f}: NUL byte in a text file", f"{f}:1 U+202E RIGHT-TO-LEFT OVERRIDE"]
+
+
+def test_nul_in_file_without_suffix_does_not_hide_text(tmp_path):
+    g = tmp_path / "LICENSE"
+    g.write_bytes(b"MIT\x00" + chr(0x200B).encode("utf-8") + b"hidden")
+    problems = scan_file(g)
+    assert problems[0].startswith(f"{g}: NUL byte in a file without suffix")
+    assert problems[1:] == [f"{g}:1 U+200B ZERO WIDTH SPACE"]
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"\x00\x01\x02")
+    assert len(scan_file(blob)) == 1
+    BINARY_WITHOUT_SUFFIX.add(blob.as_posix())
+    try:
+        assert scan_file(blob) == []
+    finally:
+        BINARY_WITHOUT_SUFFIX.discard(blob.as_posix())
 
 
 def test_repository_has_no_hidden_characters():
