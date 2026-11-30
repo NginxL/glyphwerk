@@ -21,6 +21,17 @@ Translating large GBA Gen-3 projects (vanilla FireRed/LeafGreen or expanded CFRU
 
 Glyphwerk packages the **codec, profile-driven relocator, version-porting matcher, binary safety gates, LZ77 tile tools, and deterministic mGBA QA-bot router** into one zero-dependency MIT-licensed Python toolkit.
 
+## In production
+
+Glyphwerk grew out of the German fan translation of Pokémon Unbound. It is the public, ROM-free version of the safety rules that project's own build applies: in-place-first relocation, table-base and graphics guards, the binary gates and the width linter. Both releases of 30 November 2026 were built and checked that way:
+
+- [Stable v1.0.1](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/v1.0.1) for Unbound 1.0.1
+- [Port v2.0.0-rc.1](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/port-v2.0.0-rc.1) for Unbound 2.1.1.1 (pre-release)
+
+The translation ships patches only, never ROMs.
+
+**New here?** Issues labeled [`good first issue`](https://github.com/pokemon-unbound-de/glyphwerk/labels/good%20first%20issue) are small, need no ROM, and say which file to touch. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ---
 
 ## Core Architecture
@@ -54,7 +65,7 @@ Translation JSON/CSV + Game Profile (profiles/*.json)
 ```bash
 pip install -e ".[dev]"
 
-# Run all 10 synthetic unit & integration test suites
+# Run the synthetic unit & integration tests (no real ROM needed)
 pytest -v
 
 # Run the self-contained 64-KB synthetic ROM build + safety-gate demo

@@ -21,12 +21,23 @@ Bei großen GBA-Gen-3-Übersetzungen (klassisches FireRed/LeafGreen oder erweite
 
 Glyphwerk bündelt **PCS-Codec, profilgesteuerten Relokator, Versions-Port-Matcher, Binär-Gates, LZ77-Kachelwerkzeuge und den deterministischen mGBA-QA-Bot-Router** in einem MIT-lizenzierten Python-Toolkit ohne Pflicht-Abhängigkeiten.
 
+## Im Einsatz
+
+Glyphwerk ist aus der deutschen Fan-Übersetzung von Pokémon Unbound entstanden. Es ist die öffentliche, ROM-freie Fassung der Sicherheitsregeln, mit denen dieses Projekt baut: In-place zuerst, Tabellenbasis- und Grafikschutz, die Binär-Gates und der Breiten-Linter. Beide Releases vom 30. November 2026 sind so gebaut und geprüft:
+
+- [Stable v1.0.1](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/v1.0.1) für Unbound 1.0.1
+- [Port v2.0.0-rc.1](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/port-v2.0.0-rc.1) für Unbound 2.1.1.1 (Vorabversion)
+
+Die Übersetzung verteilt nur Patches, nie ROMs.
+
+**Neu hier?** Issues mit dem Label [`good first issue`](https://github.com/pokemon-unbound-de/glyphwerk/labels/good%20first%20issue) sind klein, brauchen keine ROM und nennen die Datei, um die es geht. Siehe [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Schnellstart (ohne echte ROMs)
 
 ```bash
 pip install -e ".[dev]"
 
-# Alle 10 synthetischen Unit- und Integrationstest-Suiten ausfuehren
+# Synthetische Unit- und Integrationstests ausfuehren (ohne echte ROM)
 pytest -v
 
 # Eigenstaendige 64-KB-Synthetik-ROM-Demo inkl. aller Safety-Gates starten
