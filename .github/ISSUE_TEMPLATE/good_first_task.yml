@@ -1,0 +1,36 @@
+name: Starter task (maintainers)
+description: A small, self-contained task for new contributors
+labels: ["good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every starter task must work with synthetic data only, no ROMs. Setup: `python -m pip install -e ".[dev]"`.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences on what should be possible afterwards.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: The files a contributor will most likely touch.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Check command
+      placeholder: "python -m pytest tests/test_example.py -q"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Concrete, testable acceptance criteria, including at least one failing case that must be detected.
+    validations:
+      required: true
