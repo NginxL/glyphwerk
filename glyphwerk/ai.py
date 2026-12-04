@@ -19,6 +19,13 @@ Every team picks its own providers and models in a small JSON config::
 stdin and the answer is read from stdout. Glyphwerk never stores credentials:
 API providers read their key from the named environment variable.
 
+A role may name a chain of providers (``"translate": ["claude-sub", "codex-sub", "local"]``).
+The :class:`Router` then spreads batches over several subscriptions, accounts and instances:
+providers whose quota account is past its stop threshold or whose own ``max_calls`` is used up
+are skipped, a provider that fails ``failure_limit`` times in a row is taken out of the run,
+failed or unparsable answers move on to the next provider, and ``instances`` sets how many
+calls may run in parallel on one provider (``suggest(..., parallel=N)``).
+
 Every suggestion passes ``l10n.check_entry`` (encoding, control codes, window
 width, byte budget, glossary). Failing drafts are retried once with the findings;
 drafts that still fail are not written. Accepted drafts are marked
@@ -30,7 +37,9 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,10 +49,20 @@ from glyphwerk.glossary import TermBase
 from glyphwerk.profile import GameProfile
 
 PROVIDER_KINDS = {"cli", "anthropic", "openai"}
+STRATEGIES = {"priority", "spread"}
 
 
 class BudgetExceeded(RuntimeError):
     pass
+
+
+class NoProviderAvailable(BudgetExceeded):
+    """Every provider of the role is skipped (quota, own cap, repeated failures)."""
+
+
+def role_chain(config: dict, role: str) -> list[str]:
+    chain = config.get("roles", {}).get(role) or [next(iter(config["providers"]))]
+    return [chain] if isinstance(chain, str) else list(chain)
 
 
 def load_config(path: str | Path) -> dict:
@@ -64,14 +83,30 @@ def validate_config(config: dict) -> dict:
                 raise ValueError(f"Provider {name}: command must be a list of strings (no shell)")
         elif not isinstance(spec.get("model"), str):
             raise ValueError(f"Provider {name}: model is required")
-    for role, name in config.get("roles", {}).items():
-        if name not in providers:
-            raise ValueError(f"Role {role} uses unknown provider {name}")
+        for key, low in (("instances", 1), ("max_calls", 0)):
+            if key in spec and (not isinstance(spec[key], int) or isinstance(spec[key], bool) or spec[key] < low):
+                raise ValueError(f"Provider {name}: {key} must be an integer >= {low}")
+        if "quota_account" in spec and not isinstance(spec["quota_account"], str):
+            raise ValueError(f"Provider {name}: quota_account must be a string")
+    for role, chain in config.get("roles", {}).items():
+        names = [chain] if isinstance(chain, str) else chain
+        if not isinstance(names, list) or not names:
+            raise ValueError(f"Role {role} needs a provider name or a non-empty list of names")
+        for name in names:
+            if name not in providers:
+                raise ValueError(f"Role {role} uses unknown provider {name}")
+    routing = config.get("routing", {})
+    if routing.get("strategy", "priority") not in STRATEGIES:
+        raise ValueError(f"routing.strategy must be one of {sorted(STRATEGIES)}")
+    limit = routing.get("failure_limit", 2)
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("routing.failure_limit must be an integer >= 1")
     return config
 
 
-def provider_status(config: dict) -> list[dict]:
-    """Which providers are usable on this machine (command installed or key present)."""
+def provider_status(config: dict, budget: Budget | None = None) -> list[dict]:
+    """Which providers are usable on this machine (command installed or key present) and, with a
+    quota file, which ones the router would skip right now."""
     rows = []
     for name, spec in validate_config(config)["providers"].items():
         if spec["kind"] == "cli":
@@ -81,8 +116,16 @@ def provider_status(config: dict) -> list[dict]:
             env = spec.get("api_key_env") or ("ANTHROPIC_API_KEY" if spec["kind"] == "anthropic" else "")
             ready = not env or bool(os.environ.get(env))
             detail = f"key from ${env}" if env else "no key needed"
-        rows.append({"provider": name, "kind": spec["kind"], "model": spec.get("model"), "ready": ready,
-                     "detail": detail})
+        row = {"provider": name, "kind": spec["kind"], "model": spec.get("model"), "ready": ready, "detail": detail,
+               "instances": spec.get("instances", 1)}
+        if spec.get("max_calls") is not None:
+            row["max_calls"] = spec["max_calls"]
+        if spec.get("quota_account"):
+            row["quota_account"] = spec["quota_account"]
+            if budget is not None and budget.quota_file:
+                row["quota_stop"] = budget.quota_reason(spec["quota_account"], spec.get("stop_at_week_percent"),
+                                                        spec.get("stop_at_five_percent"))
+        rows.append(row)
     return rows
 
 
@@ -112,19 +155,106 @@ class Budget:
         if self.max_prompt_chars is not None and self.prompt_chars + len(prompt) > self.max_prompt_chars:
             raise BudgetExceeded(f"max_prompt_chars {self.max_prompt_chars} would be exceeded")
         if self.quota_file and self.quota_account:
-            self._check_quota()
+            reason = self.quota_reason(self.quota_account)
+            if reason:
+                raise BudgetExceeded(reason)
         self.calls += 1
         self.prompt_chars += len(prompt)
 
-    def _check_quota(self) -> None:
+    def quota_reason(self, account_key: str, week: float | None = None, five: float | None = None) -> str | None:
+        """Why ``account_key`` must not be used now (quota dashboard format), or None."""
+        if not self.quota_file:
+            return None
         data = json.loads(Path(self.quota_file).read_text(encoding="utf-8"))
-        account = next((a for a in data.get("accounts", []) if a.get("key") == self.quota_account), None)
+        account = next((a for a in data.get("accounts", []) if a.get("key") == account_key), None)
         if account is None:
-            raise BudgetExceeded(f"Quota account {self.quota_account!r} not found")
-        for window, limit in (("week", self.stop_at_week_percent), ("five", self.stop_at_five_percent)):
+            return f"Quota account {account_key!r} not found"
+        limits = (("week", self.stop_at_week_percent if week is None else week),
+                  ("five", self.stop_at_five_percent if five is None else five))
+        for window, limit in limits:
             used = (account.get(window) or {}).get("used")
             if limit is not None and isinstance(used, (int, float)) and used >= limit:
-                raise BudgetExceeded(f"{self.quota_account}: {window} quota at {used}% (stop at {limit}%)")
+                return f"{account_key}: {window} quota at {used}% (stop at {limit}%)"
+        return None
+
+
+class Router:
+    """Sends prompts along a role's provider chain (see module docstring). Thread-safe."""
+
+    def __init__(self, config: dict, role: str, budget: Budget, *, caller=None):
+        self.specs = config["providers"]
+        self.chain = role_chain(config, role)
+        self.budget = budget
+        self.strategy = config.get("routing", {}).get("strategy", "priority")
+        self.failure_limit = config.get("routing", {}).get("failure_limit", 2)
+        self.caller = caller or call_provider
+        self.usage = {name: {"calls": 0, "prompt_chars": 0, "failures": 0, "skipped": None} for name in self.chain}
+        self._streak = dict.fromkeys(self.chain, 0)
+        self._busy = dict.fromkeys(self.chain, 0)
+        self._cond = threading.Condition()
+
+    def _reason(self, name: str) -> str | None:
+        spec, usage = self.specs[name], self.usage[name]
+        if self._streak[name] >= self.failure_limit:
+            return f"{self._streak[name]} failures in a row"
+        if spec.get("max_calls") is not None and usage["calls"] + self._busy[name] >= spec["max_calls"]:
+            return f"own max_calls {spec['max_calls']} reached"
+        if spec.get("quota_account"):
+            return self.budget.quota_reason(spec["quota_account"], spec.get("stop_at_week_percent"),
+                                            spec.get("stop_at_five_percent"))
+        return None
+
+    def _acquire(self, tried: set[str], prompt: str) -> str:
+        with self._cond:
+            while True:
+                free, busy, reasons = [], [], {}
+                for name in self.chain:
+                    if name in tried:
+                        continue
+                    reason = self._reason(name)
+                    if reason:
+                        reasons[name] = self.usage[name]["skipped"] = reason
+                    elif self._busy[name] >= self.specs[name].get("instances", 1):
+                        busy.append(name)
+                    else:
+                        free.append(name)
+                if free:
+                    if self.strategy == "spread":
+                        free.sort(key=lambda n: (self.usage[n]["calls"] + self._busy[n])
+                                  / self.specs[n].get("instances", 1))
+                    name = free[0]
+                    self.budget.check(prompt)
+                    self._busy[name] += 1
+                    return name
+                if not busy:
+                    tried_note = f"; tried: {', '.join(sorted(tried))}" if tried else ""
+                    raise NoProviderAvailable("No provider available: " + "; ".join(
+                        f"{n}: {r}" for n, r in reasons.items()) + tried_note)
+                self._cond.wait()
+
+    def call(self, system: str, prompt: str) -> tuple[str, dict[str, str]]:
+        """Return ``(provider, answers)``; moves on to the next provider on errors or unusable answers."""
+        tried: set[str] = set()
+        while True:
+            name = self._acquire(tried, system + prompt)
+            try:
+                answers = parse_answer(self.caller(self.specs[name], prompt, system=system))
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                with self._cond:
+                    self._busy[name] -= 1
+                    self._streak[name] += 1
+                    self.usage[name]["failures"] += 1
+                    self.usage[name]["last_error"] = str(exc)[:200]
+                    self._cond.notify_all()
+                tried.add(name)
+                continue
+            with self._cond:
+                self._busy[name] -= 1
+                self._streak[name] = 0
+                self.usage[name]["calls"] += 1
+                self.usage[name]["prompt_chars"] += len(system) + len(prompt)
+                self._cond.notify_all()
+            return name, answers
 
 
 def call_provider(spec: dict, prompt: str, *, system: str, timeout: int = 300) -> str:
@@ -206,16 +336,18 @@ class SuggestResult:
     calls: int
     prompt_chars: int
     planned_batches: int
+    usage: dict[str, dict] = field(default_factory=dict)
+    provenance: dict[str, str] = field(default_factory=dict)
 
 
 def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "translate",
             glossary: list[dict] | None = None, ids: list[str] | None = None, limit: int | None = None,
             batch_size: int = 20, dry_run: bool = False, budget: Budget | None = None,
-            fonts: FontWidths | None = None) -> SuggestResult:
+            fonts: FontWidths | None = None, parallel: int = 1) -> SuggestResult:
     l10n.validate_catalog(catalog)
     validate_config(config)
-    provider = config["providers"][config.get("roles", {}).get(role) or next(iter(config["providers"]))]
     budget = budget or Budget()
+    router = Router(config, role, budget)
     termbase = TermBase(glossary) if glossary else None
     base = fonts or FontWidths.load()
     fonts = FontWidths(base.width_by_byte, profile.buffer_max_px)
@@ -223,17 +355,18 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
     wanted = set(ids) if ids else None
     todo = [e for e in merged["entries"] if (e["id"] in wanted if wanted else not e.get("target"))][:limit]
     batches = [todo[i:i + batch_size] for i in range(0, len(todo), batch_size)]
-    accepted, rejected = [], {}
     if dry_run:
         chars = sum(len("".join(build_prompt(b, merged, profile, termbase))) for b in batches)
-        return SuggestResult(merged, [], {}, 0, chars, len(batches))
-    for batch in batches:
+        return SuggestResult(merged, [], {}, 0, chars, len(batches), router.usage)
+    accepted, rejected, provenance = set(), {}, {}
+    lock = threading.Lock()
+
+    def run(batch: list[dict]) -> None:
         feedback: dict[str, list[str]] = {}
         pending = batch
         for _attempt in range(2):
             system, prompt = build_prompt(pending, merged, profile, termbase, feedback)
-            budget.check(system + prompt)
-            answers = parse_answer(call_provider(provider, prompt, system=system))
+            provider, answers = router.call(system, prompt)
             retry = []
             for entry in pending:
                 draft = answers.get(entry["id"])
@@ -248,10 +381,30 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
                     retry.append(entry)
                 else:
                     entry["target"], entry["review"] = draft, "ai"
-                    accepted.append(entry["id"])
                     feedback.pop(entry["id"], None)
+                    with lock:
+                        accepted.add(entry["id"])
+                        provenance[entry["id"]] = provider
             pending = retry
             if not pending:
                 break
-        rejected.update({entry["id"]: feedback.get(entry["id"], []) for entry in pending})
-    return SuggestResult(merged, accepted, rejected, budget.calls, budget.prompt_chars, len(batches))
+        with lock:
+            rejected.update({entry["id"]: feedback.get(entry["id"], []) for entry in pending})
+
+    if parallel <= 1:
+        for batch in batches:
+            run(batch)
+    else:
+        with ThreadPoolExecutor(max_workers=parallel) as pool:
+            futures = [pool.submit(run, batch) for batch in batches]
+            try:
+                for future in futures:
+                    future.result()
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+    order = [e["id"] for e in todo]
+    return SuggestResult(merged, [i for i in order if i in accepted], {i: rejected[i] for i in order if i in rejected},
+                         budget.calls, budget.prompt_chars, len(batches), router.usage,
+                         {i: provenance[i] for i in order if i in provenance})
