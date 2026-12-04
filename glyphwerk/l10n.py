@@ -24,6 +24,7 @@ from pathlib import Path
 
 from glyphwerk.codec.pcs import FC_ARGS, encode
 from glyphwerk.codec.width import FontWidths
+from glyphwerk.glossary import TermBase
 from glyphwerk.profile import GameProfile
 
 _ID = re.compile(r"[A-Za-z0-9_.:/-]{1,200}")
@@ -281,11 +282,14 @@ def control_codes(raw: bytes) -> Counter:
     return codes
 
 
-def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths) -> list[Finding]:
+def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: TermBase | None = None) -> list[Finding]:
     key, target = entry["id"], entry.get("target", "")
     if not target:
         return [Finding(key, "untranslated", "No translation yet", "warning")]
     findings = []
+    if termbase is not None:
+        for term, allowed in termbase.missing(entry["source"], target, entry.get("category")):
+            findings.append(Finding(key, "glossary", f"{term!r} must be translated as {' or '.join(map(repr, allowed))}"))
     raw, bad = encode(target)
     if bad:
         findings.append(Finding(key, "unencodable", f"Characters not in the game font: {''.join(sorted(set(bad)))}"))
@@ -315,11 +319,13 @@ def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths) -> list[Fi
     return findings
 
 
-def check_catalog(catalog: dict, profile: GameProfile, *, fonts: FontWidths | None = None) -> list[Finding]:
+def check_catalog(catalog: dict, profile: GameProfile, *, fonts: FontWidths | None = None,
+                  glossary: list[dict] | None = None) -> list[Finding]:
     validate_catalog(catalog)
     base = fonts or FontWidths.load()
     fonts = FontWidths(base.width_by_byte, profile.buffer_max_px)
-    return [finding for entry in catalog["entries"] for finding in check_entry(entry, profile, fonts)]
+    termbase = TermBase(glossary) if glossary else None
+    return [finding for entry in catalog["entries"] for finding in check_entry(entry, profile, fonts, termbase)]
 
 
 def coverage(catalog: dict) -> dict[str, int | float]:

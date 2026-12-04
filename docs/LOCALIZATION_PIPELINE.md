@@ -35,6 +35,7 @@ Your project extracts its strings into a JSON catalog. Glyphwerk never ships gam
 | `window` | A window name from the game profile; sets the pixel width and line count per page. |
 | `max_bytes` | Optional in-place budget, terminator included. |
 | `context` | Hint for translators, exported as a PO comment. |
+| `category` | Optional group such as `move_names` or `menu`; glossary terms can be limited to categories. |
 
 A synthetic example is in [`examples/l10n/catalog.json`](../examples/l10n/catalog.json).
 
@@ -67,6 +68,7 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 | `too-many-lines` | error | A page has more lines than the window. `\p` starts a new page. |
 | `byte-budget` | error | The encoded text plus terminator exceeds `max_bytes`. |
 | `unknown-window` | error | The window is not in the profile. |
+| `glossary` | error | A glossary term in the source is not translated with its required target (only with `--glossary`). |
 | `untranslated` | warning | The target is empty. |
 
 The exit code is 1 when there are errors. JSON output includes coverage (`total`, `translated`, `percent`).
@@ -79,6 +81,28 @@ The exit code is 1 when there are errors. JSON output includes coverage (`total`
 ```
 
 `--format github` prints workflow annotations, so every finding shows up on the pull request with its id and message.
+
+## Glossary: official terms
+
+Keep official names consistent across thousands of strings with a term base:
+
+```bash
+# once: build a glossary from the PokeAPI CSV export (github.com/PokeAPI/pokeapi, data/v2/csv)
+glyphwerk l10n glossary --pokeapi-csv path/to/data/v2/csv --source-lang en --target-lang de --out terms_de.json
+# every PR: enforce it together with the game rules
+glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json --glossary terms_de.json --format github
+```
+
+The builder pairs official names by id for species, moves, items, abilities, types and natures. Review the generated file before enforcing it, because a ROM hack may rename things on purpose. You can also write terms by hand:
+
+```json
+{"language": "de", "terms": [
+  {"source": "Glare", "target": "Schlangenblick", "kind": "move"},
+  {"source": "Bag", "target": "Beutel", "kind": "menu", "categories": ["menu"]}
+]}
+```
+
+A term applies when its source appears as a whole word in the entry's source text. If the term lists `categories`, it applies only to entries with a matching `category` field. The translation must then contain the target, otherwise `glossary` is reported as an error. Longer terms take precedence over terms they contain (`Mega Punch` before `Punch`). If one source term has several targets (`Psychic` is a type and a move), any of them is accepted.
 
 ## XLIFF 2.0
 
