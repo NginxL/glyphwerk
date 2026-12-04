@@ -24,6 +24,8 @@ AI assistants (chat models, coding agents, autocomplete) are welcome here. We bu
 Reviewers treat AI-assisted and hand-written PRs the same: the code has to be correct, tested and understandable.
 
 ## Local Workflow
+No setup wanted? Open the repository in GitHub Codespaces or a VS Code dev container: `.devcontainer/devcontainer.json` installs everything and runs the tests once.
+
 ```bash
 pip install -e ".[dev]"
 ruff check glyphwerk tests examples
