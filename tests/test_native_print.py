@@ -2,6 +2,7 @@ import base64
 
 import pytest
 
+from glyphwerk.codec.width import FontWidths
 from glyphwerk.gates.native_print import check_native_prints
 from glyphwerk.profile import GameProfile
 from glyphwerk.rom.operations import sha256
@@ -33,3 +34,25 @@ def test_native_print_gate_checks_complete_hashed_evidence(tmp_path):
     image.write_bytes(b"not a PNG")
     with pytest.raises(ValueError, match="image hash or PNG signature"):
         run([row])
+
+
+def test_pages_and_custom_widths_preserve_the_profile_limits(tmp_path):
+    profile = GameProfile.from_dict({"schema_version": 1, "profile_id": "demo",
+                                     "windows": {"menu": {"max_line_px": 80, "max_lines": 1}},
+                                     "buffer_max_px": {"FD01": 100, "default": 60}})
+    (tmp_path / "proof.png").write_bytes(PNG)
+    row = {"id": "menu", "width_px": 32, "available_px": 80, "lines": 1,
+           "image": "proof.png", "image_sha256": sha256(PNG)}
+    rom = bytes(1024)
+
+    def run(text, paging=False, expansion=None):
+        text_out = text if expansion is None else expansion
+        plan = {"cases": [{"id": "menu", "window": "menu", "text": text,
+                           "expected_rendered": text_out, "scroll_expected": paging}]}
+        receipt = {"rom_sha256": sha256(rom), "cases": [{**row, "text": text_out, "scroll_expected": paging}]}
+        return check_native_prints(rom, plan, receipt, profile, tmp_path, fonts=FontWidths({}))
+
+    assert run(r"A\pB", True) == []
+    assert run("A[#FB]B", True) == []
+    assert run(r"A\nB", True) == ["menu: static encoding or width"]
+    assert run("[#FD01]", expansion="A") == ["menu: static encoding or width"]

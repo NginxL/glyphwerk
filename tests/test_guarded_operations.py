@@ -59,3 +59,16 @@ def test_interior_pointer_review_is_bound_to_source_and_target(tmp_path):
     review.write_text(json.dumps({"references": [{"source": "0x251", "target": "0x301", "classification": "data"}]}))
     assert main(cmd) == 0 and output_file.read_bytes() == expected
     assert main(cmd) == 2
+
+
+def test_operation_start_requires_explicit_entry_review():
+    base, _, spec = operation_fixture(pointer=True)
+    patched, operations = apply_operations(base, spec)
+    candidate = bytearray(patched)
+    struct.pack_into("<I", candidate, 0x251, 0x08000300)
+    hit, = interior_references(bytes(candidate), operations, {})
+    assert (hit.target, hit.classification) == (0x300, "unknown")
+    hit, = interior_references(bytes(candidate), operations, {(0x251, 0x300): "entry"})
+    assert hit.classification == "entry"
+    with pytest.raises(ValueError, match="not at the start"):
+        interior_references(patched, operations, {(0x251, 0x301): "entry"})
