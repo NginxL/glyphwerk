@@ -7,7 +7,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__
+from glyphwerk import __version__, l10n
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -142,6 +142,34 @@ def _cmd_native_print(args: argparse.Namespace) -> int:
     return int(bool(findings))
 
 
+def _cmd_l10n(args: argparse.Namespace) -> int:
+    catalog = l10n.load_catalog(args.catalog)
+    if args.action == "export":
+        Path(args.out).write_text(l10n.export_po(catalog), encoding="utf-8", newline="\n")
+        print(json.dumps({"ok": True, "entries": len(catalog["entries"]), "out": args.out}))
+        return 0
+    if args.action == "import":
+        merged, findings = l10n.import_po(catalog, Path(args.po).read_text(encoding="utf-8"),
+                                          keep_fuzzy=args.keep_fuzzy)
+        Path(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+                                  newline="\n")
+        errors = [f for f in findings if f.severity == "error"]
+        print(json.dumps({"ok": not errors, "coverage": l10n.coverage(merged),
+                          "findings": [f.as_dict() for f in findings]}, ensure_ascii=False))
+        return int(bool(errors))
+    findings = l10n.check_catalog(catalog, load_profile(args.profile),
+                                  fonts=FontWidths.load(args.font_widths) if args.font_widths else None)
+    errors = [f for f in findings if f.severity == "error"]
+    if args.format == "github":
+        for f in findings:
+            level = "error" if f.severity == "error" else "warning"
+            print(f"::{level} file={args.catalog},title=glyphwerk {f.code}::{f.id}: {f.message}")
+    else:
+        print(json.dumps({"ok": not errors, "coverage": l10n.coverage(catalog), "errors": len(errors),
+                          "findings": [f.as_dict() for f in findings]}, ensure_ascii=False))
+    return int(bool(errors))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="glyphwerk", description=f"Glyphwerk GBA Toolkit v{__version__}")
     p.add_argument("--version", action="version", version=f"glyphwerk {__version__}")
@@ -206,13 +234,28 @@ def build_parser() -> argparse.ArgumentParser:
     pn.add_argument("--font-widths", help="Glyph advances for the selected game's font")
     pn.set_defaults(func=_cmd_native_print)
 
+    pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
+    pl.add_argument("action", choices=["export", "import", "check"])
+    pl.add_argument("--catalog", required=True, help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
+    pl.add_argument("--out", help="export: PO file to write; import: merged catalog JSON to write")
+    pl.add_argument("--po", help="import: translated PO file")
+    pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
+    pl.add_argument("--profile", help="check: game profile JSON")
+    pl.add_argument("--font-widths", help="check: glyph advances for the selected game's font")
+    pl.add_argument("--format", choices=["json", "github"], default="json", help="check: output format")
+    pl.set_defaults(func=_cmd_l10n)
+
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.cmd in {"operations", "native-print"}:
+    if args.cmd == "l10n":
+        needed = {"export": ["out"], "import": ["out", "po"], "check": ["profile"]}[args.action]
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"l10n {args.action} needs --{' --'.join(missing)}")
+    if args.cmd in {"operations", "native-print", "l10n"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:

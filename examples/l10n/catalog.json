@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "source_language": "en",
+  "language": "de",
+  "entries": [
+    {"id": "demo.greeting", "source": "Hello, {PLAYER}!\\nNice to meet you.", "target": "Hallo, {PLAYER}!\\nSchön, dich zu treffen.", "window": "msgbox_standard", "context": "Synthetic demo line, not game text"},
+    {"id": "demo.pages", "source": "First page.\\pSecond page.", "target": "Erste Seite.\\pZweite Seite.", "window": "msgbox_standard", "max_bytes": 40},
+    {"id": "demo.todo", "source": "Not translated yet.", "target": "", "window": "msgbox_standard"}
+  ]
+}
