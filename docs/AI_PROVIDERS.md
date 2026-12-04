@@ -57,6 +57,47 @@ How a draft is accepted:
 
 Exit codes: 0 when every draft was accepted, 1 when some were rejected, 3 when the budget or quota stopped the run.
 
+## Several providers, accounts and instances
+
+A team rarely has one big quota. It has a few subscriptions, maybe a second account, and a local model. Give a role a chain instead of one name, and Glyphwerk routes every batch:
+
+```json
+{
+  "providers": {
+    "claude-main": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet",
+                    "quota_account": "claude-main", "instances": 2},
+    "codex":       {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5",
+                    "quota_account": "codex", "stop_at_week_percent": 80},
+    "api":         {"kind": "anthropic", "model": "claude-sonnet-5-5", "max_calls": 20},
+    "local":       {"kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3"}
+  },
+  "roles": {"translate": ["claude-main", "codex", "api", "local"]},
+  "routing": {"strategy": "priority", "failure_limit": 2},
+  "budget": {"max_calls": 200, "quota_file": "quota.json", "stop_at_week_percent": 90}
+}
+```
+
+| Setting | Effect |
+|---|---|
+| `roles.<role>: [..]` | Providers in order. A single name still works. |
+| `quota_account` | The provider is skipped while its account in the quota file is at or past `stop_at_week_percent` / `stop_at_five_percent` (per provider, else the budget's values). |
+| `max_calls` (provider) | Cost cap for this provider alone; then the next one takes over. |
+| `instances` | How many calls may run on this provider at the same time. |
+| `routing.strategy` | `priority`: always the first usable provider. `spread`: the least loaded one, relative to its instances. |
+| `routing.failure_limit` | After this many failures in a row (exit code, timeout, network error, answer without JSON), the provider is out for the rest of the run. A failed batch goes on to the next provider at once. |
+| `--parallel N` | Batches in flight at once. Results keep the catalog order. |
+
+The global `budget` still caps the whole run. When no provider is usable, the run stops with exit code 3 and names the reason for each provider.
+
+`glyphwerk ai providers` shows for every provider whether it is installed, its instances, its own cap and, with a quota file, whether the router would skip it right now. `ai suggest` reports `usage` per provider (calls, prompt characters, failures, why it was skipped) and `accepted_by_provider`, which a team can feed into its dashboard.
+
+The quota file uses the format of the quota dashboard:
+
+```json
+{"accounts": [{"key": "claude-main", "week": {"used": 42.0}, "five": {"used": 12.5}},
+              {"key": "codex", "week": {"used": 81.0}, "five": {"used": 3.0}}]}
+```
+
 ## Privacy
 
 Your catalog text goes to the provider you configured, under that provider's terms. Pick a local `openai` endpoint if the text must not leave your machine.

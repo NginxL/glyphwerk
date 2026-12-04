@@ -185,19 +185,20 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
 
 def _cmd_ai(args: argparse.Namespace) -> int:
     config = ai.load_config(args.config)
+    budget = ai.Budget.from_config(config, Path(args.config).resolve().parent)
     if args.action == "providers":
-        rows = ai.provider_status(config)
-        print(json.dumps({"ok": any(r["ready"] for r in rows), "roles": config.get("roles", {}), "providers": rows},
+        rows = ai.provider_status(config, budget)
+        print(json.dumps({"ok": any(r["ready"] and not r.get("quota_stop") for r in rows),
+                          "roles": config.get("roles", {}), "routing": config.get("routing", {}), "providers": rows},
                          ensure_ascii=False))
         return 0
-    budget = ai.Budget.from_config(config, Path(args.config).resolve().parent)
     try:
         result = ai.suggest(
             l10n.load_catalog(args.catalog), load_profile(args.profile), config, role=args.role,
             glossary=glossary.load_glossary(args.glossary) if args.glossary else None,
             ids=args.ids.split(",") if args.ids else None, limit=args.limit, batch_size=args.batch_size,
             dry_run=args.dry_run, budget=budget,
-            fonts=FontWidths.load(args.font_widths) if args.font_widths else None,
+            fonts=FontWidths.load(args.font_widths) if args.font_widths else None, parallel=args.parallel,
         )
     except ai.BudgetExceeded as exc:
         print(json.dumps({"ok": False, "stopped": str(exc), "calls": budget.calls}), file=sys.stderr)
@@ -205,8 +206,12 @@ def _cmd_ai(args: argparse.Namespace) -> int:
     if not args.dry_run:
         Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
+    by_provider: dict[str, int] = {}
+    for provider in result.provenance.values():
+        by_provider[provider] = by_provider.get(provider, 0) + 1
     print(json.dumps({"ok": not result.rejected, "dry_run": args.dry_run, "batches": result.planned_batches,
                       "calls": result.calls, "prompt_chars": result.prompt_chars, "accepted": len(result.accepted),
+                      "accepted_by_provider": by_provider, "usage": result.usage,
                       "rejected": result.rejected, "coverage": l10n.coverage(result.catalog)}, ensure_ascii=False))
     return int(bool(result.rejected))
 
@@ -303,6 +308,8 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--batch-size", type=int, default=20, help="suggest: entries per call")
     pa.add_argument("--dry-run", action="store_true", help="suggest: plan only, estimate prompt size, no calls")
     pa.add_argument("--font-widths", help="suggest: glyph advances for the selected game's font")
+    pa.add_argument("--parallel", type=int, default=1,
+                    help="suggest: batches in flight at once, spread over the role's providers and their instances")
     pa.set_defaults(func=_cmd_ai)
 
     return p
