@@ -1,0 +1,11 @@
+{
+  "providers": {
+    "claude-sub": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet"},
+    "codex-sub": {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5"},
+    "gemini-sub": {"kind": "cli", "command": ["gemini", "--model", "{model}"], "model": "gemini-2.5-pro"},
+    "anthropic": {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
+    "local": {"kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3"}
+  },
+  "roles": {"translate": "claude-sub", "review": "codex-sub"},
+  "budget": {"max_calls": 50, "max_prompt_chars": 300000, "stop_at_week_percent": 90, "stop_at_five_percent": 95}
+}
