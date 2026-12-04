@@ -46,14 +46,25 @@ class FontWidths:
 
     def measure_bytes(self, raw: bytes | bytearray, *, expand_buffers: bool = True) -> list[int]:
         """Measure pixel width of each visual line in a PCS byte string."""
+        return self.measure_pages(raw, expand_buffers=expand_buffers, paginate=False)[0]
+
+    def measure_pages(
+        self, raw: bytes | bytearray, *, expand_buffers: bool = True, paginate: bool = True,
+    ) -> list[list[int]]:
+        """Measure PCS widths grouped by explicit page breaks."""
         lines: list[int] = [0]
+        pages = [lines]
         i = 0
         n = len(raw)
         while i < n:
             b = raw[i]
             if b == TERMINATOR:
                 break
-            if b in (0xFE, 0xFA, 0xFB):
+            if b == 0xFB and paginate:
+                lines = [0]
+                pages.append(lines)
+                i += 1
+            elif b in (0xFE, 0xFA, 0xFB):
                 lines.append(0)
                 i += 1
             elif b == 0xFC:
@@ -70,7 +81,7 @@ class FontWidths:
             else:
                 lines[-1] += self.width_by_byte.get(b, 6)
                 i += 1
-        return lines
+        return pages
 
 
 _DEFAULT_FONTS: FontWidths | None = None
