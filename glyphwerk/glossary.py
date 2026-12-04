@@ -68,6 +68,10 @@ class TermBase:
         self._terms = grouped
         self._patterns = {source: _word(source) for source in self._sources}
 
+    def required_terms(self, source: str, category: str | None = None) -> list[str]:
+        """Human-readable ``"Glare → Schlangenblick"`` hints for the terms that apply to ``source``."""
+        return [f"{term} → {' / '.join(allowed)}" for term, allowed in self.missing(source, "", category)]
+
     def missing(self, source: str, target: str, category: str | None = None) -> list[tuple[str, list[str]]]:
         text = source
         problems = []

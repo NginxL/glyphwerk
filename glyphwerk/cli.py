@@ -7,7 +7,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, glossary, l10n
+from glyphwerk import __version__, ai, glossary, l10n
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -183,6 +183,34 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
+def _cmd_ai(args: argparse.Namespace) -> int:
+    config = ai.load_config(args.config)
+    if args.action == "providers":
+        rows = ai.provider_status(config)
+        print(json.dumps({"ok": any(r["ready"] for r in rows), "roles": config.get("roles", {}), "providers": rows},
+                         ensure_ascii=False))
+        return 0
+    budget = ai.Budget.from_config(config, Path(args.config).resolve().parent)
+    try:
+        result = ai.suggest(
+            l10n.load_catalog(args.catalog), load_profile(args.profile), config, role=args.role,
+            glossary=glossary.load_glossary(args.glossary) if args.glossary else None,
+            ids=args.ids.split(",") if args.ids else None, limit=args.limit, batch_size=args.batch_size,
+            dry_run=args.dry_run, budget=budget,
+            fonts=FontWidths.load(args.font_widths) if args.font_widths else None,
+        )
+    except ai.BudgetExceeded as exc:
+        print(json.dumps({"ok": False, "stopped": str(exc), "calls": budget.calls}), file=sys.stderr)
+        return 3
+    if not args.dry_run:
+        Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+                                  newline="\n")
+    print(json.dumps({"ok": not result.rejected, "dry_run": args.dry_run, "batches": result.planned_batches,
+                      "calls": result.calls, "prompt_chars": result.prompt_chars, "accepted": len(result.accepted),
+                      "rejected": result.rejected, "coverage": l10n.coverage(result.catalog)}, ensure_ascii=False))
+    return int(bool(result.rejected))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="glyphwerk", description=f"Glyphwerk GBA Toolkit v{__version__}")
     p.add_argument("--version", action="version", version=f"glyphwerk {__version__}")
@@ -262,6 +290,21 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--format", choices=["json", "github"], default="json", help="check: output format")
     pl.set_defaults(func=_cmd_l10n)
 
+    pa = sub.add_parser("ai", help="AI drafts with your own subscription CLI or API, checked against the game")
+    pa.add_argument("action", choices=["providers", "suggest"])
+    pa.add_argument("--config", required=True, help="AI config JSON: providers, roles, budget (docs/AI_PROVIDERS.md)")
+    pa.add_argument("--catalog", help="suggest: translation catalog JSON")
+    pa.add_argument("--profile", help="suggest: game profile JSON")
+    pa.add_argument("--out", help="suggest: catalog JSON to write")
+    pa.add_argument("--role", default="translate", help="suggest: role from the config (default: translate)")
+    pa.add_argument("--glossary", help="suggest: term base; required terms go into the prompt and the check")
+    pa.add_argument("--ids", help="suggest: comma-separated entry ids (default: all untranslated)")
+    pa.add_argument("--limit", type=int, help="suggest: at most this many entries")
+    pa.add_argument("--batch-size", type=int, default=20, help="suggest: entries per call")
+    pa.add_argument("--dry-run", action="store_true", help="suggest: plan only, estimate prompt size, no calls")
+    pa.add_argument("--font-widths", help="suggest: glyph advances for the selected game's font")
+    pa.set_defaults(func=_cmd_ai)
+
     return p
 
 
@@ -273,7 +316,11 @@ def main(argv: list[str] | None = None) -> int:
                   "glossary": ["pokeapi_csv", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n"}:
+    if args.cmd == "ai" and args.action == "suggest":
+        needed = ["catalog", "profile"] + ([] if args.dry_run else ["out"])
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"ai suggest needs --{' --'.join(missing)}")
+    if args.cmd in {"operations", "native-print", "l10n", "ai"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:

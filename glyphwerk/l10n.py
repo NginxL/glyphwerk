@@ -120,6 +120,8 @@ def export_po(catalog: dict) -> str:
             notes.append(f"max bytes incl. terminator: {entry['max_bytes']}")
         notes.append(r"keep {PLAYER}-style codes; \n \l \p are line/page breaks")
         lines += [f"#. {note}".replace("\n", " ") for note in notes]
+        if entry.get("review") == "ai" and entry.get("target"):
+            lines.append("#, fuzzy")
         lines += [f"msgctxt {_po_quote(entry['id'])}", f"msgid {_po_quote(entry['source'])}",
                   f"msgstr {_po_quote(entry.get('target', ''))}", ""]
     return "\n".join(lines)
@@ -196,6 +198,8 @@ def _merge(catalog: dict, units: dict[str, tuple[str, str, bool]], *, keep_fuzzy
             continue
         if target:
             entry["target"] = target
+            if not fuzzy:
+                entry.pop("review", None)  # a human confirmed it in the translation tool
     return merged, findings
 
 
@@ -221,7 +225,8 @@ def export_xliff(catalog: dict) -> str:
             notes_el = ET.SubElement(unit, q + "notes")
             for category, text in notes:
                 ET.SubElement(notes_el, q + "note", {"category": category}).text = text
-        segment = ET.SubElement(unit, q + "segment", {"state": "translated" if entry.get("target") else "initial"})
+        confirmed = entry.get("target") and entry.get("review") != "ai"
+        segment = ET.SubElement(unit, q + "segment", {"state": "translated" if confirmed else "initial"})
         ET.SubElement(segment, q + "source").text = entry["source"]
         if entry.get("target"):
             ET.SubElement(segment, q + "target").text = entry["target"]
