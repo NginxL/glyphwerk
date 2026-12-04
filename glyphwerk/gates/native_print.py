@@ -26,6 +26,7 @@ def check_native_prints(
     fonts: FontWidths | None = None,
 ) -> list[str]:
     """Validate complete, ROM-bound evidence. The runtime adapter produces the measurements."""
+    profile.require_verified_rom(rom)
     if receipt.get("rom_sha256") != sha256(rom):
         raise ValueError("Print receipt ROM SHA-256 does not match")
     plan_cases = plan["cases"]

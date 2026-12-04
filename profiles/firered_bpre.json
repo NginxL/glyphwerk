@@ -1,6 +1,9 @@
 {
   "schema_version": 1,
   "profile_id": "firered_bpre_rev0",
+  "status": "verified",
+  "character_table": "gen3_pcs_western",
+  "pointer_kinds": ["aligned_4b", "xse_script", "thumb_literal"],
   "title": "GBA Gen-3 FireRed (BPRE Rev 0) Structural Profile",
   "rom_base_addr": "0x08000000",
   "rom_max_size": 16777216,
