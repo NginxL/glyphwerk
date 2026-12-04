@@ -76,6 +76,8 @@ glyphwerk secret-scan .
 
 ## Dokumentation
 - [Architektur (DE)](docs/ARCHITECTURE.de.md) · [Architecture (EN)](docs/ARCHITECTURE.md)
+- [Byteguards und native Textprüfung](docs/GUARDED_RELEASE.md)
+- [Spiel- und Sprachprofile planen](docs/LANGUAGE_PROFILES.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
 - [Übersetzungs-Pipeline: PO-Austausch und Spielprüfungen (EN)](docs/LOCALIZATION_PIPELINE.md): Kataloge als gettext-PO oder XLIFF 2.0 für Weblate, Crowdin, Phrase, memoQ, Trados oder Poedit, Rückimport mit Schutz vor geänderten Quelltexten, Prüfung jeder Zeile auf Zeichensatz, Steuercodes, Fensterbreite, Zeilen pro Seite und Bytebudget.
 - [Gesammelte Erkenntnisse & Fehlerklassen](docs/ERKENNTNISSE.md)

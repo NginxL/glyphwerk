@@ -112,6 +112,8 @@ glyphwerk secret-scan .
 - [Architecture (EN)](docs/ARCHITECTURE.md) · [Architektur (DE)](docs/ARCHITECTURE.de.md)
 - [Game Profile Schema](docs/GAME_PROFILE_SCHEMA.md)
 - [Localization pipeline: PO exchange and game checks](docs/LOCALIZATION_PIPELINE.md)
+- [Guarded release and native print checks](docs/GUARDED_RELEASE.md)
+- [Planning game and language profiles](docs/LANGUAGE_PROFILES.md)
 - [Engineering Lessons Learned (DE/EN)](docs/ERKENNTNISSE.md)
 - [Bot Harness Guide](docs/BOT_HARNESS.md)
 - [Multi-Agent Review Workflow](docs/MULTI_AGENT_WORKFLOW.md)
