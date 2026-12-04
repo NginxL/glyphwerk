@@ -142,14 +142,20 @@ def _cmd_native_print(args: argparse.Namespace) -> int:
     return int(bool(findings))
 
 
+def _is_xliff(path: str) -> bool:
+    return Path(path).suffix.lower() in {".xlf", ".xliff"}
+
+
 def _cmd_l10n(args: argparse.Namespace) -> int:
     catalog = l10n.load_catalog(args.catalog)
     if args.action == "export":
-        Path(args.out).write_text(l10n.export_po(catalog), encoding="utf-8", newline="\n")
+        writer = l10n.export_xliff if _is_xliff(args.out) else l10n.export_po
+        Path(args.out).write_text(writer(catalog), encoding="utf-8", newline="\n")
         print(json.dumps({"ok": True, "entries": len(catalog["entries"]), "out": args.out}))
         return 0
     if args.action == "import":
-        merged, findings = l10n.import_po(catalog, Path(args.po).read_text(encoding="utf-8"),
+        reader = l10n.import_xliff if _is_xliff(args.po) else l10n.import_po
+        merged, findings = reader(catalog, Path(args.po).read_text(encoding="utf-8"),
                                           keep_fuzzy=args.keep_fuzzy)
         Path(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
@@ -237,8 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
     pl.add_argument("action", choices=["export", "import", "check"])
     pl.add_argument("--catalog", required=True, help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
-    pl.add_argument("--out", help="export: PO file to write; import: merged catalog JSON to write")
-    pl.add_argument("--po", help="import: translated PO file")
+    pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON")
+    pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
     pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
     pl.add_argument("--profile", help="check: game profile JSON")
     pl.add_argument("--font-widths", help="check: glyph advances for the selected game's font")
