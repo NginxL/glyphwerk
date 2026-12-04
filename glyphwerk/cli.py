@@ -4,18 +4,21 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from glyphwerk import __version__
 from glyphwerk.codec.pcs import decode, encode
-from glyphwerk.codec.width import lint_text
+from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
+from glyphwerk.gates.native_print import check_native_prints
 from glyphwerk.gates.rom_header import check_rom_header_pointers
 from glyphwerk.gates.secret_scan import scan_directory
 from glyphwerk.gates.strcpy_safety import check_strcpy_safety
 from glyphwerk.porter.bps import apply_bps, create_bps
 from glyphwerk.porter.dex_wrap import wrap_balanced
 from glyphwerk.profile import load_profile
+from glyphwerk.rom.operations import apply_operations, interior_references, offset, sha256
 
 
 def _cmd_encode(args: argparse.Namespace) -> int:
@@ -99,6 +102,46 @@ def _cmd_secret_scan(args: argparse.Namespace) -> int:
     return 1 if findings else 0
 
 
+def _read_json(path: str) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _cmd_operations(args: argparse.Namespace) -> int:
+    base = Path(args.base).read_bytes()
+    spec = _read_json(args.operations)
+    if "lines" in spec:
+        if args.line is None:
+            raise ValueError("--line is required for a multi-line operations file")
+        spec = spec["lines"][args.line]
+    elif args.line is not None:
+        raise ValueError("--line requires a multi-line operations file")
+    profile = load_profile(args.profile) if args.profile else None
+    if profile and len(base) > profile.rom_max_size:
+        raise ValueError("ROM exceeds the profile's size limit")
+    patched, operations = apply_operations(base, spec, header_end=profile.header_guard_end if profile else 0x200)
+    decisions = _read_json(args.review)["references"] if args.review else []
+    reviewed = {(offset(row["source"]), offset(row["target"])): row["classification"] for row in decisions}
+    if len(reviewed) != len(decisions):
+        raise ValueError("Duplicate pointer review decisions")
+    hits = interior_references(patched, operations, reviewed,
+                               rom_base=profile.rom_base_addr if profile else 0x08000000)
+    ok = all(hit.classification == "data" for hit in hits)
+    print(json.dumps({"ok": ok, "operations": len(operations), "output_sha256": sha256(patched),
+                      "interior_references": [asdict(hit) for hit in hits]}))
+    if ok and args.out:
+        with Path(args.out).open("xb") as output:
+            output.write(patched)
+    return 0 if ok else 1
+
+
+def _cmd_native_print(args: argparse.Namespace) -> int:
+    findings = check_native_prints(Path(args.rom).read_bytes(), _read_json(args.plan), _read_json(args.receipt),
+                                   load_profile(args.profile), Path(args.evidence_dir),
+                                   fonts=FontWidths.load(args.font_widths) if args.font_widths else None)
+    print(json.dumps({"ok": not findings, "findings": findings}))
+    return int(bool(findings))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="glyphwerk", description=f"Glyphwerk GBA Toolkit v{__version__}")
     p.add_argument("--version", action="version", version=f"glyphwerk {__version__}")
@@ -145,12 +188,36 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--ban", action="append", default=[])
     ps.set_defaults(func=_cmd_secret_scan)
 
+    po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
+    po.add_argument("--base", required=True)
+    po.add_argument("--operations", required=True)
+    po.add_argument("--line")
+    po.add_argument("--profile")
+    po.add_argument("--review", help="JSON decisions binding exact pointer source, target and classification")
+    po.add_argument("--out", help="Create a new ROM only after passing the guard and reference checks")
+    po.set_defaults(func=_cmd_operations)
+
+    pn = sub.add_parser("native-print", help="Check a native printer trace, pixel limits and screenshot receipts")
+    pn.add_argument("--rom", required=True)
+    pn.add_argument("--profile", required=True)
+    pn.add_argument("--plan", required=True)
+    pn.add_argument("--receipt", required=True)
+    pn.add_argument("--evidence-dir", required=True)
+    pn.add_argument("--font-widths", help="Glyph advances for the selected game's font")
+    pn.set_defaults(func=_cmd_native_print)
+
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.cmd in {"operations", "native-print"}:
+        try:
+            return int(args.func(args))
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     return int(args.func(args))
 
 
