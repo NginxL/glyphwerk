@@ -76,6 +76,8 @@ glyphwerk secret-scan .
 
 ## Dokumentation
 - [Architektur (DE)](docs/ARCHITECTURE.de.md) · [Architecture (EN)](docs/ARCHITECTURE.md)
+- [Byteguards und native Textprüfung](docs/GUARDED_RELEASE.md)
+- [Spiel- und Sprachprofile planen](docs/LANGUAGE_PROFILES.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
 - [Gesammelte Erkenntnisse & Fehlerklassen](docs/ERKENNTNISSE.md)
 - [Bot-Harness-Anleitung](docs/BOT_HARNESS.md)
