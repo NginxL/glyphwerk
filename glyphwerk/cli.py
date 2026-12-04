@@ -7,7 +7,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, l10n
+from glyphwerk import __version__, glossary, l10n
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -147,6 +147,12 @@ def _is_xliff(path: str) -> bool:
 
 
 def _cmd_l10n(args: argparse.Namespace) -> int:
+    if args.action == "glossary":
+        built = glossary.from_pokeapi_csv(args.pokeapi_csv, source=args.source_lang, target=args.target_lang)
+        Path(args.out).write_text(json.dumps(built, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+                                  newline="\n")
+        print(json.dumps({"ok": True, "terms": len(built["terms"]), "kinds": built["kinds"], "out": args.out}))
+        return 0
     catalog = l10n.load_catalog(args.catalog)
     if args.action == "export":
         writer = l10n.export_xliff if _is_xliff(args.out) else l10n.export_po
@@ -164,7 +170,8 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
                           "findings": [f.as_dict() for f in findings]}, ensure_ascii=False))
         return int(bool(errors))
     findings = l10n.check_catalog(catalog, load_profile(args.profile),
-                                  fonts=FontWidths.load(args.font_widths) if args.font_widths else None)
+                                  fonts=FontWidths.load(args.font_widths) if args.font_widths else None,
+                                  glossary=glossary.load_glossary(args.glossary) if args.glossary else None)
     errors = [f for f in findings if f.severity == "error"]
     if args.format == "github":
         for f in findings:
@@ -241,8 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
     pn.set_defaults(func=_cmd_native_print)
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
-    pl.add_argument("action", choices=["export", "import", "check"])
-    pl.add_argument("--catalog", required=True, help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
+    pl.add_argument("action", choices=["export", "import", "check", "glossary"])
+    pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
+    pl.add_argument("--glossary", help="check: term base JSON; translations must use its target terms")
+    pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
+    pl.add_argument("--source-lang", default="en", help="glossary: PokeAPI language identifier of the source")
+    pl.add_argument("--target-lang", default="de", help="glossary: PokeAPI language identifier of the target")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
     pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
@@ -258,9 +269,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd == "l10n":
-        needed = {"export": ["out"], "import": ["out", "po"], "check": ["profile"]}[args.action]
+        needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
+                  "glossary": ["pokeapi_csv", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
-            parser.error(f"l10n {args.action} needs --{' --'.join(missing)}")
+            parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n"}:
         try:
             return int(args.func(args))

@@ -1,0 +1,99 @@
+import json
+
+import pytest
+
+from glyphwerk import glossary, l10n
+from glyphwerk.cli import main
+from glyphwerk.profile import GameProfile
+
+PROFILE = GameProfile.from_dict({"schema_version": 1, "profile_id": "s", "title": "S",
+                                 "windows": {"msgbox_standard": {"max_line_px": 208, "max_lines": 2}}})
+TERMS = [
+    {"source": "Glare", "target": "Schlangenblick", "kind": "move"},
+    {"source": "Punch", "target": "Schlag", "kind": "move"},
+    {"source": "Mega Punch", "target": "Megahieb", "kind": "move"},
+    {"source": "Psychic", "target": "Psycho", "kind": "type"},
+    {"source": "Psychic", "target": "Psychokinese", "kind": "move"},
+    {"source": "Bag", "target": "Beutel", "kind": "menu", "categories": ["menu"]},
+]
+
+
+def test_required_term_whole_words_longest_first_and_alternatives():
+    base = glossary.TermBase(TERMS)
+    assert base.missing("Use Glare!", "Setze Giftblick ein!") == [("Glare", ["Schlangenblick"])]
+    assert base.missing("Use Glare!", "Setze Schlangenblick ein!") == []
+    assert base.missing("Glaring sun", "Grelle Sonne") == []
+    assert base.missing("Mega Punch hit!", "Megahieb trifft!") == []
+    assert base.missing("Psychic power", "Psychokinese-Kraft") == []
+    assert base.missing("Psychic power", "Geisteskraft") == [("Psychic", ["Psycho", "Psychokinese"])]
+
+
+def test_categories_limit_where_a_term_applies():
+    base = glossary.TermBase(TERMS)
+    assert base.missing("Bag", "Tasche", "menu") == [("Bag", ["Beutel"])]
+    assert base.missing("Bag", "Tasche", "dialogue") == []
+    assert base.missing("Bag", "Tasche") == []
+
+
+def test_catalog_check_reports_glossary_findings():
+    catalog = {"schema_version": 1, "language": "de", "entries": [
+        {"id": "a", "source": "Glare", "target": "Giftblick", "window": "msgbox_standard"},
+        {"id": "b", "source": "Glare", "target": "Schlangenblick", "window": "msgbox_standard"},
+        {"id": "c", "source": "Glare", "target": ""}]}
+    findings = l10n.check_catalog(catalog, PROFILE, glossary=TERMS)
+    assert [(f.id, f.code) for f in findings] == [("a", "glossary"), ("c", "untranslated")]
+    assert "Schlangenblick" in findings[0].message
+
+
+def test_glossary_validation():
+    with pytest.raises(ValueError, match="terms"):
+        glossary.validate_glossary({"terms": []})
+    with pytest.raises(ValueError, match="target"):
+        glossary.validate_glossary({"terms": [{"source": "Glare", "target": " "}]})
+    with pytest.raises(ValueError, match="categories"):
+        glossary.validate_glossary({"terms": [{"source": "a", "target": "b", "categories": "menu"}]})
+
+
+def write_csv(folder, name, header, rows):
+    lines = [",".join(header)] + [",".join(str(cell) for cell in row) for row in rows]
+    (folder / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def pokeapi_folder(tmp_path):
+    write_csv(tmp_path, "languages.csv", ["id", "iso639", "iso3166", "identifier", "official", "order"],
+              [[6, "de", "de", "de", 1, 6], [9, "en", "us", "en", 1, 9]])
+    write_csv(tmp_path, "move_names.csv", ["move_id", "local_language_id", "name"],
+              [[137, 9, "Glare"], [137, 6, "Schlangenblick"], [5, 9, "Mega Punch"], [5, 6, "Megahieb"], [7, 9, "Only English"]])
+    write_csv(tmp_path, "pokemon_species_names.csv", ["pokemon_species_id", "local_language_id", "name", "genus"],
+              [[6, 9, "Charizard", "Flame Pokemon"], [6, 6, "Glurak", "Flammen-Pokemon"]])
+    return tmp_path
+
+
+def test_from_pokeapi_csv_pairs_names_by_id(tmp_path):
+    built = glossary.from_pokeapi_csv(pokeapi_folder(tmp_path))
+    pairs = {(t["kind"], t["source"], t["target"]) for t in built["terms"]}
+    assert pairs == {("move", "Mega Punch", "Megahieb"), ("move", "Glare", "Schlangenblick"),
+                     ("species", "Charizard", "Glurak")}
+    assert built["kinds"] == ["species", "move"] and built["status"] == "generated"
+    with pytest.raises(ValueError, match="xx"):
+        glossary.from_pokeapi_csv(tmp_path, target="xx")
+
+
+def test_cli_build_and_enforce_glossary(tmp_path, capsys):
+    folder = pokeapi_folder(tmp_path)
+    out = tmp_path / "de_terms.json"
+    assert main(["l10n", "glossary", "--pokeapi-csv", str(folder), "--out", str(out)]) == 0
+    catalog = tmp_path / "cat.json"
+    catalog.write_text(json.dumps({"schema_version": 1, "entries": [
+        {"id": "m1", "source": "Charizard used Glare!", "target": "Glurak setzt Giftblick ein!",
+         "window": "msgbox_standard"}]}), encoding="utf-8")
+    profile = tmp_path / "p.json"
+    profile.write_text(json.dumps({"schema_version": 1, "profile_id": "s", "title": "S",
+                                   "windows": {"msgbox_standard": {"max_line_px": 208, "max_lines": 2}}}),
+                       encoding="utf-8")
+    capsys.readouterr()
+    assert main(["l10n", "check", "--catalog", str(catalog), "--profile", str(profile), "--glossary", str(out)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [f["code"] for f in report["findings"]] == ["glossary"]
+    with pytest.raises(SystemExit):
+        main(["l10n", "glossary", "--out", str(out)])
