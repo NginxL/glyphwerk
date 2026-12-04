@@ -125,7 +125,7 @@ def _cmd_operations(args: argparse.Namespace) -> int:
         raise ValueError("Duplicate pointer review decisions")
     hits = interior_references(patched, operations, reviewed,
                                rom_base=profile.rom_base_addr if profile else 0x08000000)
-    ok = all(hit.classification == "data" for hit in hits)
+    ok = all(hit.classification in {"data", "entry"} for hit in hits)
     print(json.dumps({"ok": ok, "operations": len(operations), "output_sha256": sha256(patched),
                       "interior_references": [asdict(hit) for hit in hits]}))
     if ok and args.out:

@@ -8,7 +8,7 @@ import struct
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
-POINTER_CLASSES = {"table", "script", "literal", "data"}
+POINTER_CLASSES = {"table", "script", "literal", "data", "entry"}
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,7 @@ def interior_references(
     hits = []
     used = set()
     for source, target in _pointer_words(patched, rom_base):
-        index = bisect.bisect_left(starts, target) - 1
+        index = bisect.bisect_right(starts, target) - 1
         if index < 0 or target >= starts[index] + len(operations[index].replacement):
             continue
         pair = (source, target)
@@ -106,6 +106,8 @@ def interior_references(
         if pair in reviewed:
             if classification not in POINTER_CLASSES:
                 raise ValueError(f"Invalid pointer class: {classification}")
+            if classification == "entry" and target != starts[index]:
+                raise ValueError(f"Reviewed entry is not at the start of an operation: {pair!r}")
             used.add(pair)
         hits.append(InteriorReference(source, target, classification))
     if unused := reviewed.keys() - used:

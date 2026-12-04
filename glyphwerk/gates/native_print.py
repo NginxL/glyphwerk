@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from glyphwerk.codec.width import FontWidths, lint_text
+from glyphwerk.codec.pcs import encode
+from glyphwerk.codec.width import FontWidths
 from glyphwerk.profile import GameProfile
 from glyphwerk.rom.operations import sha256
 
@@ -36,14 +37,15 @@ def check_native_prints(
     if expected.keys() != actual.keys():
         raise ValueError(f"Missing cases: {sorted(expected.keys() - actual.keys())}; "
                          f"unplanned cases: {sorted(actual.keys() - expected.keys())}")
-    if fonts is None:
-        fonts = FontWidths(FontWidths.load().width_by_byte, profile.buffer_max_px)
+    glyph_widths = (fonts or FontWidths.load()).width_by_byte
+    fonts = FontWidths(glyph_widths, profile.buffer_max_px)
     evidence_directory = evidence_directory.resolve()
     findings = []
     for key, case in expected.items():
         window = profile.windows[case["window"]]
-        if not lint_text(case["text"], max_line_px=window.max_line_px,
-                         max_lines=window.max_lines, fonts=fonts).ok:
+        raw, unencodable = encode(case["text"])
+        pages = fonts.measure_pages(raw, paginate=case.get("scroll_expected", False))
+        if unencodable or any(len(page) > window.max_lines or max(page) > window.max_line_px for page in pages):
             findings.append(f"{key}: static encoding or width")
         render = actual[key]
         image = (evidence_directory / render["image"]).resolve()
