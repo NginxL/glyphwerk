@@ -36,6 +36,7 @@ Your project extracts its strings into a JSON catalog. Glyphwerk never ships gam
 | `max_bytes` | Optional in-place budget, terminator included. |
 | `context` | Hint for translators, exported as a PO comment. |
 | `category` | Optional group such as `move_names` or `menu`; glossary terms can be limited to categories. |
+| `display` | Optional short form that the game shows when the full `target` does not fit a fixed slot (`Schlangenblick` → `Schlangenbl.`). Width, lines, bytes, encoding and control codes are checked on `display`; the glossary is checked on `target`. A `display` that is not an abbreviation of `target` gives the warning `display-form`. |
 
 A synthetic example is in [`examples/l10n/catalog.json`](../examples/l10n/catalog.json).
 
@@ -69,6 +70,7 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 | `byte-budget` | error | The encoded text plus terminator exceeds `max_bytes`. |
 | `unknown-window` | error | The window is not in the profile. |
 | `glossary` | error | A glossary term in the source is not translated with its required target (only with `--glossary`). |
+| `display-form` | warning | `display` does not abbreviate `target` (letters in order, same first letter). |
 | `untranslated` | warning | The target is empty. |
 
 The exit code is 1 when there are errors. JSON output includes coverage (`total`, `translated`, `percent`).

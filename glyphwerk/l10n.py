@@ -62,7 +62,7 @@ def validate_catalog(data: dict) -> None:
         if key in seen:
             raise ValueError(f"Duplicate entry id: {key}")
         seen.add(key)
-        for field in ("source", "target"):
+        for field in ("source", "target", "display"):
             if not isinstance(entry.get(field, ""), str):
                 raise ValueError(f"{key}: {field} must be a string")
         budget = entry.get("max_bytes")
@@ -118,6 +118,8 @@ def export_po(catalog: dict) -> str:
             notes.append(f"window: {entry['window']}")
         if entry.get("max_bytes"):
             notes.append(f"max bytes incl. terminator: {entry['max_bytes']}")
+        if entry.get("display"):
+            notes.append(f"shown in game as: {entry['display']}")
         notes.append(r"keep {PLAYER}-style codes; \n \l \p are line/page breaks")
         lines += [f"#. {note}".replace("\n", " ") for note in notes]
         if entry.get("review") == "ai" and entry.get("target"):
@@ -287,6 +289,26 @@ def control_codes(raw: bytes) -> Counter:
     return codes
 
 
+def is_short_form(display: str, full: str) -> bool:
+    """True when ``display`` abbreviates ``full``: its letters appear in order, word starts are kept.
+
+    ``Schlangenbl.`` and ``Unheils-Kl.`` shorten ``Schlangenblick`` and ``Unheilsklauen``;
+    ``Giftblick`` does not shorten ``Schlangenblick`` (it is a different name).
+    """
+    def letters(text: str) -> str:
+        return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+    short, long_ = letters(display), letters(full)
+    if not short or short[0] != long_[:1]:
+        return False
+    position = 0
+    for ch in short:
+        position = long_.find(ch, position) + 1
+        if position == 0:
+            return False
+    return True
+
+
 def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: TermBase | None = None) -> list[Finding]:
     key, target = entry["id"], entry.get("target", "")
     if not target:
@@ -295,6 +317,12 @@ def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: 
     if termbase is not None:
         for term, allowed in termbase.missing(entry["source"], target, entry.get("category")):
             findings.append(Finding(key, "glossary", f"{term!r} must be translated as {' or '.join(map(repr, allowed))}"))
+    display = entry.get("display")
+    if display:
+        if not is_short_form(display, target):
+            findings.append(Finding(key, "display-form", f"Display {display!r} is not a short form of {target!r}",
+                                    "warning"))
+        target = display  # the game shows the display form; all render checks apply to it
     raw, bad = encode(target)
     if bad:
         findings.append(Finding(key, "unencodable", f"Characters not in the game font: {''.join(sorted(set(bad)))}"))
