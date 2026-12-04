@@ -116,8 +116,8 @@ def _cmd_operations(args: argparse.Namespace) -> int:
     elif args.line is not None:
         raise ValueError("--line requires a multi-line operations file")
     profile = load_profile(args.profile) if args.profile else None
-    if profile and len(base) > profile.rom_max_size:
-        raise ValueError("ROM exceeds the profile's size limit")
+    if profile:
+        profile.require_verified_rom(base)
     patched, operations = apply_operations(base, spec, header_end=profile.header_guard_end if profile else 0x200)
     decisions = _read_json(args.review)["references"] if args.review else []
     reviewed = {(offset(row["source"]), offset(row["target"])): row["classification"] for row in decisions}

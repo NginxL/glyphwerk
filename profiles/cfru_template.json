@@ -1,25 +1,23 @@
 {
   "schema_version": 1,
   "profile_id": "cfru_expanded_template",
+  "status": "planning",
+  "character_table": "gen3_pcs_western",
+  "pointer_kinds": ["aligned_4b", "xse_script", "thumb_literal"],
   "title": "Generic 32-MB Expanded Gen-3 (CFRU-style) Template Profile",
-  "_note": "Replace placeholder addresses with your project's own ROM offsets before running builds.",
+  "_note": "Candidate window budgets only. Establish addresses and protections against a pinned build before use.",
   "rom_base_addr": "0x08000000",
   "rom_max_size": 33554432,
   "header_guard_end": "0x00000200",
-  "strcpy_addr": "0x081E5F88",
-  "font_widths_table": "0x001FB100",
+  "strcpy_addr": null,
+  "font_widths_table": null,
   "free_space": {
     "fill_byte": "0xFF",
     "min_run_bytes": 64,
     "terminator_guard_bytes": 2,
-    "reserved_ranges": [
-      ["0x01000000", "0x01000100"]
-    ]
+    "reserved_ranges": []
   },
-  "script_banks": [
-    ["0x00160000", "0x001E0000"],
-    ["0x00740000", "0x00800000"]
-  ],
+  "script_banks": [],
   "windows": {
     "msgbox_standard": {"max_line_px": 208, "max_lines": 2},
     "pokedex_entry": {"max_line_px": 230, "max_lines": 3},
@@ -31,15 +29,5 @@
     "FD06": 42,
     "default": 60
   },
-  "wram_bpre": {
-    "save_block_1_ptr": "0x03005008",
-    "script_lock_byte": "0x03000F9C",
-    "main_cb2_ptr": "0x030030F4",
-    "battle_flags_addr": "0x03003529",
-    "string_var4_addr": "0x02021D18",
-    "base_flags_offset": "0x0EE0",
-    "base_flags_size": 288,
-    "ext_flags_addr": "0x0203B174",
-    "ext_flags_size": 512
-  }
+  "wram_bpre": {}
 }
