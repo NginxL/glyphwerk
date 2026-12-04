@@ -80,7 +80,17 @@ The exit code is 1 when there are errors. JSON output includes coverage (`total`
 
 `--format github` prints workflow annotations, so every finding shows up on the pull request with its id and message.
 
+## XLIFF 2.0
+
+Use a `.xlf` or `.xliff` file name and the same commands write and read XLIFF 2.0 (`--in` is an alias of `--po`):
+
+```bash
+glyphwerk l10n export --catalog catalog.json --out de.xlf
+glyphwerk l10n import --catalog catalog.json --in de.xlf --out catalog.json
+```
+
+`unit/@name` carries the id; context, window and byte budget are `note`s. Segments in state `translated`, `reviewed` or `final` are imported; a target in state `initial` counts as unconfirmed, like a fuzzy PO entry. Documents with a DOCTYPE or entities, and inline markup such as `<ph>`, are rejected. Control codes stay plain text, so the parity check still sees them.
+
 ## What this does not do yet
 
-- XLIFF 2.0 export (planned; PO covers the common platforms).
 - Native render proof. Static width checks are necessary but not sufficient; see [GUARDED_RELEASE.md](GUARDED_RELEASE.md) for native print evidence.

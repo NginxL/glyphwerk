@@ -108,3 +108,36 @@ def test_cli_export_import_check(tmp_path, capsys):
     assert "::error" in out and "menu.save: Page 1 line 1" in out and "::warning" in out
     with pytest.raises(SystemExit):
         main(["l10n", "check", "--catalog", str(cat)])
+
+
+def test_xliff_round_trip_states_and_guards():
+    xlf = l10n.export_xliff(catalog(intro_01="Hallo, {PLAYER}!"))
+    assert 'version="2.0"' in xlf and 'srcLang="en"' in xlf and 'trgLang="de"' in xlf
+    assert 'name="intro.02"' in xlf and 'category="window"' in xlf and 'state="initial"' in xlf
+    units = l10n.parse_xliff(xlf)
+    assert units["intro.01"] == ("Hello, {PLAYER}!", "Hallo, {PLAYER}!", False)
+    assert units["intro.02"] == ('Say "hi"\\nto me.', "", True)
+    done = xlf.replace("<target>Hallo, {PLAYER}!</target>", "<target>Servus, {PLAYER}!</target>")
+    merged, findings = l10n.import_xliff(catalog(), done)
+    assert findings == [] and merged["entries"][0]["target"] == "Servus, {PLAYER}!"
+    unconfirmed = xlf.replace('<segment state="initial">\n        <source>SAVE</source>',
+                              '<segment state="initial">\n        <source>SAVE</source>\n        <target>OK</target>')
+    _, findings = l10n.import_xliff(catalog(), unconfirmed)
+    assert [(f.id, f.code) for f in findings] == [("menu.save", "fuzzy")]
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        l10n.parse_xliff('<!DOCTYPE x [<!ENTITY a "b">]>' + xlf.split("\n", 1)[1])
+    with pytest.raises(ValueError, match="inline"):
+        l10n.parse_xliff(xlf.replace("<source>SAVE</source>", '<source>SA<ph id="1"/>VE</source>'))
+    with pytest.raises(ValueError, match="XLIFF 2.0"):
+        l10n.parse_xliff('<xliff version="1.2"/>')
+
+
+def test_cli_xliff_by_extension(tmp_path):
+    cat = tmp_path / "de.json"
+    cat.write_text(json.dumps(catalog(intro_01="Hallo, {PLAYER}!")), encoding="utf-8")
+    xlf = tmp_path / "de.xlf"
+    assert main(["l10n", "export", "--catalog", str(cat), "--out", str(xlf)]) == 0
+    assert xlf.read_text(encoding="utf-8").startswith('<?xml version="1.0" encoding="UTF-8"?>')
+    out = tmp_path / "merged.json"
+    assert main(["l10n", "import", "--catalog", str(cat), "--in", str(xlf), "--out", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["entries"][0]["target"] == "Hallo, {PLAYER}!"

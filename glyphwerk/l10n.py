@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -173,25 +174,91 @@ def parse_po(text: str) -> dict[str, tuple[str, str, bool]]:
 
 def import_po(catalog: dict, po_text: str, *, keep_fuzzy: bool = False) -> tuple[dict, list[Finding]]:
     """Merge PO translations into a copy of ``catalog``. Source drift and unknown ids are findings."""
+    return _merge(catalog, parse_po(po_text), keep_fuzzy=keep_fuzzy)
+
+
+def _merge(catalog: dict, units: dict[str, tuple[str, str, bool]], *, keep_fuzzy: bool) -> tuple[dict, list[Finding]]:
     validate_catalog(catalog)
-    po = parse_po(po_text)
     merged = json.loads(json.dumps(catalog))
     findings = []
     by_id = {entry["id"]: entry for entry in merged["entries"]}
-    for key, (msgid, msgstr, fuzzy) in po.items():
+    for key, (source, target, fuzzy) in units.items():
         entry = by_id.get(key)
         if entry is None:
-            findings.append(Finding(key, "unknown-id", "PO entry has no catalog entry"))
+            findings.append(Finding(key, "unknown-id", "Exchange file entry has no catalog entry"))
             continue
-        if msgid != entry["source"]:
+        if source != entry["source"]:
             findings.append(Finding(key, "source-changed", "Source text changed since export; re-export and review"))
             continue
-        if fuzzy and not keep_fuzzy:
-            findings.append(Finding(key, "fuzzy", "Fuzzy translation not imported", "warning"))
+        if fuzzy and target and not keep_fuzzy:
+            findings.append(Finding(key, "fuzzy", "Unconfirmed (fuzzy/initial) translation not imported", "warning"))
             continue
-        if msgstr:
-            entry["target"] = msgstr
+        if target:
+            entry["target"] = target
     return merged, findings
+
+
+# --- XLIFF 2.0 --------------------------------------------------------------
+
+XLIFF_NS = "urn:oasis:names:tc:xliff:document:2.0"
+_DONE_STATES = {"translated", "reviewed", "final"}
+
+
+def export_xliff(catalog: dict) -> str:
+    """Write an XLIFF 2.0 document; ``unit/@name`` carries the Glyphwerk id."""
+    validate_catalog(catalog)
+    ET.register_namespace("", XLIFF_NS)
+    q = f"{{{XLIFF_NS}}}"
+    root = ET.Element(q + "xliff", {"version": "2.0", "srcLang": catalog.get("source_language", "en"),
+                                    "trgLang": catalog.get("language", "")})
+    file_el = ET.SubElement(root, q + "file", {"id": "glyphwerk"})
+    for number, entry in enumerate(catalog["entries"], 1):
+        unit = ET.SubElement(file_el, q + "unit", {"id": f"u{number}", "name": entry["id"]})
+        notes = [(c, str(entry[k])) for c, k in (("context", "context"), ("window", "window"), ("max-bytes", "max_bytes"))
+                 if entry.get(k)]
+        if notes:
+            notes_el = ET.SubElement(unit, q + "notes")
+            for category, text in notes:
+                ET.SubElement(notes_el, q + "note", {"category": category}).text = text
+        segment = ET.SubElement(unit, q + "segment", {"state": "translated" if entry.get("target") else "initial"})
+        ET.SubElement(segment, q + "source").text = entry["source"]
+        if entry.get("target"):
+            ET.SubElement(segment, q + "target").text = entry["target"]
+    ET.indent(root)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
+
+
+def parse_xliff(text: str) -> dict[str, tuple[str, str, bool]]:
+    """Return ``{id: (source, target, unconfirmed)}``. DTDs and inline markup are rejected."""
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        raise ValueError("XLIFF with DOCTYPE or entities is not accepted")
+    root = ET.fromstring(text)
+    q = f"{{{XLIFF_NS}}}"
+    if root.tag != q + "xliff" or root.get("version") != "2.0":
+        raise ValueError("Expected an XLIFF 2.0 document")
+    result: dict[str, tuple[str, str, bool]] = {}
+    for unit in root.iter(q + "unit"):
+        key = unit.get("name") or unit.get("id")
+        segments = unit.findall(q + "segment")
+        if len(segments) != 1:
+            raise ValueError(f"{key}: expected exactly one segment per unit")
+        segment = segments[0]
+        source_el, target_el = segment.find(q + "source"), segment.find(q + "target")
+        for element in (source_el, target_el):
+            if element is not None and len(element):
+                raise ValueError(f"{key}: inline XLIFF markup is not supported; keep codes as plain text")
+        if source_el is None:
+            raise ValueError(f"{key}: segment without source")
+        if key in result:
+            raise ValueError(f"Duplicate unit in XLIFF: {key}")
+        target = (target_el.text or "") if target_el is not None else ""
+        result[key] = (source_el.text or "", target, segment.get("state", "initial") not in _DONE_STATES)
+    return result
+
+
+def import_xliff(catalog: dict, xliff_text: str, *, keep_fuzzy: bool = False) -> tuple[dict, list[Finding]]:
+    """Merge XLIFF 2.0 translations; segments in state ``initial`` count as unconfirmed."""
+    return _merge(catalog, parse_xliff(xliff_text), keep_fuzzy=keep_fuzzy)
 
 
 # --- game checks ------------------------------------------------------------
