@@ -1,0 +1,69 @@
+name: Game or ROM hack profile
+description: Ask for a Glyphwerk profile for another GBA game or ROM hack
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Profiles describe a pinned build: game code, fonts, windows, script banks and pointer kinds. New profiles start as `planning`
+        until a pinned build proves them (see `docs/GAME_PROFILE_SCHEMA.md`). **Please do not attach ROMs, save files or private access data.**
+  - type: input
+    id: game
+    attributes:
+      label: Game or ROM hack and version
+      placeholder: "e.g. Emerald (BPEE), a CFRU-based hack 1.3"
+    validations:
+      required: true
+  - type: textarea
+    id: base
+    attributes:
+      label: Base
+      description: Public project link, 4-letter game code from the header (0xAC) and the SHA-256 of your legal base ROM.
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options:
+        - FireRed
+        - Emerald
+        - CFRU fork
+        - Other or unknown
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Main area
+      options:
+        - Story and dialogue text
+        - Menus and UI
+        - Graphics with text
+        - Technical (pointers, scripts, fonts)
+        - Other
+  - type: textarea
+    id: path
+    attributes:
+      label: Where to look
+      description: Steps from the start of the game to one affected window, plus a screenshot of that window.
+  - type: textarea
+    id: hints
+    attributes:
+      label: Control codes and pointers
+      description: Known hints, public source or map files if available.
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Wanted scope
+      options:
+        - Profile check only
+        - Text checks
+        - Native render probe
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I can test on my own legal copy
+        - label: I can provide a small synthetic test case

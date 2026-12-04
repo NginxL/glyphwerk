@@ -1,0 +1,68 @@
+name: Language request
+description: Ask for support of a new language or script in Glyphwerk
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping Glyphwerk reach more languages. Please do not attach ROMs, save files or game text dumps.
+        Planning profiles for new languages live in `profiles/languages/` (see `docs/LANGUAGE_PROFILES.md`).
+  - type: input
+    id: language
+    attributes:
+      label: Language (BCP 47 tag)
+      placeholder: "e.g. ru, zh-Hans, pl, tr"
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target game and revision
+      description: Which GBA game or ROM hack, and which version?
+      placeholder: "e.g. FireRed (BPRE) Rev 0, a CFRU-based hack 2.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What do you need?
+      options:
+        - A new language or script
+        - Typo or wording fix in an existing language
+        - Term or name consistency
+        - Form of address
+        - Line breaks or text width
+    validations:
+      required: true
+  - type: textarea
+    id: probe
+    attributes:
+      label: Smallest probe
+      description: Three short sample lines you wrote yourself or that may be shared freely. Include digits and punctuation.
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: Script details
+      description: Writing direction, ligatures, special characters, dynamic player names, a font proposal with its license link.
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - Character set probe only
+        - Menus
+        - Full localization
+  - type: checkboxes
+    id: help
+    attributes:
+      label: How can you help?
+      options:
+        - label: Testing on a GBA emulator
+        - label: Proofreading
+        - label: Font work
+  - type: markdown
+    attributes:
+      value: |
+        **Acceptance:** encode and decode round-trip without missing characters, glyphs and widths checked in three native windows.
