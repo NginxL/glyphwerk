@@ -77,6 +77,7 @@ glyphwerk secret-scan .
 ## Dokumentation
 - [Architektur (DE)](docs/ARCHITECTURE.de.md) · [Architecture (EN)](docs/ARCHITECTURE.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
+- [Übersetzungs-Pipeline: PO-Austausch und Spielprüfungen (EN)](docs/LOCALIZATION_PIPELINE.md): Kataloge als gettext-PO für Weblate, Crowdin oder Poedit, Rückimport mit Schutz vor geänderten Quelltexten, Prüfung jeder Zeile auf Zeichensatz, Steuercodes, Fensterbreite, Zeilen pro Seite und Bytebudget.
 - [Gesammelte Erkenntnisse & Fehlerklassen](docs/ERKENNTNISSE.md)
 - [Bot-Harness-Anleitung](docs/BOT_HARNESS.md)
 - [Multi-Agent-Review-Workflow](docs/MULTI_AGENT_WORKFLOW.md)

@@ -1,0 +1,86 @@
+# Localization pipeline: PO exchange and game checks
+
+Translators work in the tools they already know (Weblate, Crowdin, Lokalise, Poedit). Glyphwerk keeps the game rules: every string is checked against the target game's font, windows and byte budget before anything is built.
+
+```
+catalog.json ──export──▶ de.po ──translators (Weblate/Crowdin/Poedit)──▶ de.po
+     ▲                                                                   │
+     └──────────────────────────── import ◀──────────────────────────────┘
+                                     │
+                                   check ──▶ CI annotations, coverage
+                                     │
+                         build (encode, in-place ops, gates, BPS)
+```
+
+## 1. Catalog
+
+Your project extracts its strings into a JSON catalog. Glyphwerk never ships game text; the catalog lives in your own private repository.
+
+```json
+{
+  "schema_version": 1,
+  "source_language": "en",
+  "language": "de",
+  "entries": [
+    {"id": "intro.oak.01", "source": "Hello, {PLAYER}!\\nWelcome!", "target": "",
+     "window": "msgbox_standard", "max_bytes": 40, "context": "Professor, first meeting"}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable key (letters, digits, `_ . : / -`). Becomes `msgctxt` in PO. |
+| `source`, `target` | Text in Glyphwerk source notation: `{PLAYER}`, `[#FC0104]`, `\n` line, `\l` scroll, `\p` new page. |
+| `window` | A window name from the game profile; sets the pixel width and line count per page. |
+| `max_bytes` | Optional in-place budget, terminator included. |
+| `context` | Hint for translators, exported as a PO comment. |
+
+A synthetic example is in [`examples/l10n/catalog.json`](../examples/l10n/catalog.json).
+
+## 2. Export, translate, import
+
+```bash
+glyphwerk l10n export --catalog catalog.json --out de.po
+# translators work on de.po
+glyphwerk l10n import --catalog catalog.json --po de.po --out catalog.json
+```
+
+The import is strict:
+
+- `source-changed`: the English text changed after the export, so the translation is not imported. Re-export and review.
+- `unknown-id`: the PO has an entry the catalog does not know.
+- `fuzzy`: fuzzy translations are skipped unless you pass `--keep-fuzzy`.
+- Plural forms are rejected, because Gen-3 text has no plural engine.
+
+## 3. Check
+
+```bash
+glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
+```
+
+| Code | Severity | Rule |
+| --- | --- | --- |
+| `unencodable` | error | Character is not in the game's character table. |
+| `control-codes` | error | Buffers, colours and other control codes differ from the source. They are compared as bytes, so `{PLAYER}` and `[player]` count as the same code. Line and page breaks may differ. |
+| `line-too-wide` | error | A line is wider than the window, measured with the profile's font and worst-case buffer widths. |
+| `too-many-lines` | error | A page has more lines than the window. `\p` starts a new page. |
+| `byte-budget` | error | The encoded text plus terminator exceeds `max_bytes`. |
+| `unknown-window` | error | The window is not in the profile. |
+| `untranslated` | warning | The target is empty. |
+
+The exit code is 1 when there are errors. JSON output includes coverage (`total`, `translated`, `percent`).
+
+## 4. In CI
+
+```yaml
+- run: python -m pip install glyphwerk-gba
+- run: glyphwerk l10n check --catalog l10n/de.json --profile profiles/my_game.json --format github
+```
+
+`--format github` prints workflow annotations, so every finding shows up on the pull request with its id and message.
+
+## What this does not do yet
+
+- XLIFF 2.0 export (planned; PO covers the common platforms).
+- Native render proof. Static width checks are necessary but not sufficient; see [GUARDED_RELEASE.md](GUARDED_RELEASE.md) for native print evidence.

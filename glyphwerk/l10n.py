@@ -1,0 +1,261 @@
+"""Translation catalogs: gettext PO exchange and per-string game checks.
+
+A catalog is plain JSON that a project extracts from its own sources::
+
+    {"schema_version": 1, "source_language": "en", "language": "de",
+     "entries": [{"id": "intro.oak.01", "source": "Hello, {PLAYER}!",
+                  "target": "Hallo, {PLAYER}!", "window": "msgbox_standard",
+                  "max_bytes": 32, "context": "Professor, first meeting"}]}
+
+``export_po`` writes a standard PO file that Weblate, Crowdin, Poedit or
+Lokalise can load (``msgctxt`` carries the stable id). ``import_po`` merges the
+translations back and refuses entries whose source changed meanwhile.
+``check_catalog`` runs the game rules per string: PCS encodability, control
+code parity, window width and line count per page, and the in-place byte budget.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from glyphwerk.codec.pcs import FC_ARGS, encode
+from glyphwerk.codec.width import FontWidths
+from glyphwerk.profile import GameProfile
+
+_ID = re.compile(r"[A-Za-z0-9_.:/-]{1,200}")
+_LINE_CONTROLS = {0xFE, 0xFA, 0xFB}
+
+
+@dataclass(frozen=True)
+class Finding:
+    id: str
+    code: str
+    message: str
+    severity: str = "error"
+
+    def as_dict(self) -> dict[str, str]:
+        return {"id": self.id, "code": self.code, "severity": self.severity, "message": self.message}
+
+
+def load_catalog(path: str | Path) -> dict:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    validate_catalog(data)
+    return data
+
+
+def validate_catalog(data: dict) -> None:
+    if data.get("schema_version") != 1:
+        raise ValueError(f"Unsupported catalog schema_version: {data.get('schema_version')!r}")
+    entries = data.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Catalog needs a non-empty entries list")
+    seen = set()
+    for entry in entries:
+        key = entry.get("id")
+        if not isinstance(key, str) or not _ID.fullmatch(key):
+            raise ValueError(f"Invalid entry id: {key!r}")
+        if key in seen:
+            raise ValueError(f"Duplicate entry id: {key}")
+        seen.add(key)
+        for field in ("source", "target"):
+            if not isinstance(entry.get(field, ""), str):
+                raise ValueError(f"{key}: {field} must be a string")
+        budget = entry.get("max_bytes")
+        if budget is not None and (type(budget) is not int or budget < 1):
+            raise ValueError(f"{key}: max_bytes must be a positive integer")
+
+
+# --- gettext PO -------------------------------------------------------------
+
+def _po_quote(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t").replace("\n", "\\n") + '"'
+
+
+_PO_ESCAPES = {"\\": "\\", '"': '"', "n": "\n", "t": "\t", "r": "\r"}
+
+
+def _po_unquote(token: str, where: str) -> str:
+    if len(token) < 2 or token[0] != '"' or token[-1] != '"':
+        raise ValueError(f"{where}: expected a quoted PO string")
+    body, out, i = token[1:-1], [], 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\":
+            if i + 1 >= len(body) or body[i + 1] not in _PO_ESCAPES:
+                raise ValueError(f"{where}: unsupported escape")
+            out.append(_PO_ESCAPES[body[i + 1]])
+            i += 2
+            continue
+        if ch == '"':
+            raise ValueError(f"{where}: unescaped quote")
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def export_po(catalog: dict) -> str:
+    validate_catalog(catalog)
+    lines = [
+        'msgid ""',
+        'msgstr ""',
+        _po_quote(f"Language: {catalog.get('language', '')}\n"),
+        _po_quote("MIME-Version: 1.0\n"),
+        _po_quote("Content-Type: text/plain; charset=UTF-8\n"),
+        _po_quote("Content-Transfer-Encoding: 8bit\n"),
+        _po_quote("X-Generator: glyphwerk\n"),
+        "",
+    ]
+    for entry in catalog["entries"]:
+        notes = []
+        if entry.get("context"):
+            notes.append(str(entry["context"]))
+        if entry.get("window"):
+            notes.append(f"window: {entry['window']}")
+        if entry.get("max_bytes"):
+            notes.append(f"max bytes incl. terminator: {entry['max_bytes']}")
+        notes.append(r"keep {PLAYER}-style codes; \n \l \p are line/page breaks")
+        lines += [f"#. {note}".replace("\n", " ") for note in notes]
+        lines += [f"msgctxt {_po_quote(entry['id'])}", f"msgid {_po_quote(entry['source'])}",
+                  f"msgstr {_po_quote(entry.get('target', ''))}", ""]
+    return "\n".join(lines)
+
+
+def parse_po(text: str) -> dict[str, tuple[str, str, bool]]:
+    """Return ``{msgctxt: (msgid, msgstr, fuzzy)}``; the header entry is skipped."""
+    result: dict[str, tuple[str, str, bool]] = {}
+    current: dict[str, str] = {}
+    field = None
+    fuzzy = False
+
+    def flush() -> None:
+        nonlocal current, field, fuzzy
+        is_header = current.get("msgid") == "" and "msgctxt" not in current
+        if current and not is_header:
+            key = current.get("msgctxt")
+            if key is None:
+                raise ValueError("PO entry without msgctxt (Glyphwerk ids live there)")
+            if key in result:
+                raise ValueError(f"Duplicate msgctxt in PO: {key}")
+            if "msgstr" not in current:
+                raise ValueError(f"{key}: missing msgstr")
+            result[key] = (current["msgid"], current["msgstr"], fuzzy)
+        current, field, fuzzy = {}, None, False
+
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        where = f"line {number}"
+        if not line:
+            flush()
+            continue
+        if line.startswith("#,"):
+            fuzzy = fuzzy or "fuzzy" in [flag.strip() for flag in line[2:].split(",")]
+            continue
+        if line.startswith("#"):
+            continue
+        match = re.match(r"(msgctxt|msgid|msgstr|msgid_plural|msgstr\[\d+\])\s+(.*)$", line)
+        if match:
+            field = match.group(1)
+            if field in current or ("msgstr" in current and field in ("msgctxt", "msgid")):
+                flush()
+            if field.startswith(("msgid_plural", "msgstr[")):
+                raise ValueError(f"{where}: plural forms are not supported for game text")
+            current[field] = _po_unquote(match.group(2), where)
+        elif line.startswith('"') and field:
+            current[field] += _po_unquote(line, where)
+        else:
+            raise ValueError(f"{where}: cannot parse PO line")
+    flush()
+    return result
+
+
+def import_po(catalog: dict, po_text: str, *, keep_fuzzy: bool = False) -> tuple[dict, list[Finding]]:
+    """Merge PO translations into a copy of ``catalog``. Source drift and unknown ids are findings."""
+    validate_catalog(catalog)
+    po = parse_po(po_text)
+    merged = json.loads(json.dumps(catalog))
+    findings = []
+    by_id = {entry["id"]: entry for entry in merged["entries"]}
+    for key, (msgid, msgstr, fuzzy) in po.items():
+        entry = by_id.get(key)
+        if entry is None:
+            findings.append(Finding(key, "unknown-id", "PO entry has no catalog entry"))
+            continue
+        if msgid != entry["source"]:
+            findings.append(Finding(key, "source-changed", "Source text changed since export; re-export and review"))
+            continue
+        if fuzzy and not keep_fuzzy:
+            findings.append(Finding(key, "fuzzy", "Fuzzy translation not imported", "warning"))
+            continue
+        if msgstr:
+            entry["target"] = msgstr
+    return merged, findings
+
+
+# --- game checks ------------------------------------------------------------
+
+def control_codes(raw: bytes) -> Counter:
+    """Count non-layout control sequences (FC/FD/F7-F9) in PCS bytes."""
+    codes: Counter = Counter()
+    i = 0
+    while i < len(raw):
+        b = raw[i]
+        if b in (0xF7, 0xF8, 0xF9, 0xFD):
+            codes[raw[i:i + 2].hex()] += 1
+            i += 2
+        elif b == 0xFC and i + 1 < len(raw):
+            length = 2 + FC_ARGS.get(raw[i + 1], 1)
+            codes[raw[i:i + length].hex()] += 1
+            i += length
+        else:
+            i += 1
+    return codes
+
+
+def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths) -> list[Finding]:
+    key, target = entry["id"], entry.get("target", "")
+    if not target:
+        return [Finding(key, "untranslated", "No translation yet", "warning")]
+    findings = []
+    raw, bad = encode(target)
+    if bad:
+        findings.append(Finding(key, "unencodable", f"Characters not in the game font: {''.join(sorted(set(bad)))}"))
+    source_raw, _ = encode(entry["source"])
+    missing = control_codes(source_raw) - control_codes(raw)
+    extra = control_codes(raw) - control_codes(source_raw)
+    if missing or extra:
+        findings.append(Finding(key, "control-codes",
+                                f"Control codes differ from source (missing {sorted(missing)}, extra {sorted(extra)})"))
+    budget = entry.get("max_bytes")
+    if budget is not None and len(raw) + 1 > budget:
+        findings.append(Finding(key, "byte-budget", f"{len(raw) + 1} bytes incl. terminator > {budget}"))
+    window_name = entry.get("window")
+    if window_name:
+        window = profile.windows.get(window_name)
+        if window is None:
+            findings.append(Finding(key, "unknown-window", f"Window {window_name!r} is not in profile {profile.profile_id}"))
+        else:
+            for page_no, page in enumerate(fonts.measure_pages(raw), 1):
+                if len(page) > window.max_lines:
+                    findings.append(Finding(key, "too-many-lines",
+                                            f"Page {page_no}: {len(page)} lines > {window.max_lines}"))
+                for line_no, width in enumerate(page, 1):
+                    if width > window.max_line_px:
+                        findings.append(Finding(key, "line-too-wide",
+                                                f"Page {page_no} line {line_no}: {width} px > {window.max_line_px} px"))
+    return findings
+
+
+def check_catalog(catalog: dict, profile: GameProfile, *, fonts: FontWidths | None = None) -> list[Finding]:
+    validate_catalog(catalog)
+    base = fonts or FontWidths.load()
+    fonts = FontWidths(base.width_by_byte, profile.buffer_max_px)
+    return [finding for entry in catalog["entries"] for finding in check_entry(entry, profile, fonts)]
+
+
+def coverage(catalog: dict) -> dict[str, int | float]:
+    total = len(catalog["entries"])
+    done = sum(1 for entry in catalog["entries"] if entry.get("target"))
+    return {"total": total, "translated": done, "percent": round(100 * done / total, 2) if total else 0.0}
