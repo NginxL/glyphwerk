@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,11 +39,24 @@ class GameProfile:
     windows: dict[str, WindowSpec] = field(default_factory=dict)
     buffer_max_px: dict[str, int] = field(default_factory=lambda: {"FD01": 42, "FD06": 42, "default": 60})
     wram_bpre: dict[str, Any] = field(default_factory=dict)
+    status: str = "verified"
+    character_table: str = "gen3_pcs_western"
+    pointer_kinds: tuple[str, ...] = ("aligned_4b", "xse_script", "thumb_literal")
+    rom_game_code: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GameProfile:
         if data.get("schema_version") != 1:
             raise ValueError(f"Unsupported profile schema_version: {data.get('schema_version')!r}")
+        status = data.get("status", "verified")
+        if status not in ("verified", "planning"):
+            raise ValueError(f"Unknown game profile status: {status!r}")
+        game_code = data.get("rom_game_code")
+        if game_code is not None and (not isinstance(game_code, str) or not re.fullmatch(r"[A-Z0-9]{4}", game_code)):
+            raise ValueError("ROM game code must be four uppercase ASCII characters")
+        kinds = data.get("pointer_kinds", ["aligned_4b", "xse_script", "thumb_literal"])
+        if not isinstance(kinds, list) or not kinds or any(kind not in ("aligned_4b", "xse_script", "thumb_literal") for kind in kinds):
+            raise ValueError("Unknown or empty pointer kind list")
         fs = data.get("free_space", {})
         reserved = tuple(
             (_parse_int(lo), _parse_int(hi)) for lo, hi in fs.get("reserved_ranges", [])
@@ -74,7 +88,19 @@ class GameProfile:
             windows=windows,
             buffer_max_px=buf_px,
             wram_bpre=dict(data.get("wram_bpre", {})),
+            status=status,
+            character_table=data.get("character_table", "gen3_pcs_western"),
+            pointer_kinds=tuple(kinds),
+            rom_game_code=game_code,
         )
+
+    def require_verified_rom(self, rom: bytes) -> None:
+        if self.status != "verified":
+            raise ValueError(f"{self.profile_id} is a planning profile")
+        if len(rom) > self.rom_max_size:
+            raise ValueError("ROM exceeds the profile's size limit")
+        if self.rom_game_code is not None and rom[0xAC:0xB0] != self.rom_game_code.encode("ascii"):
+            raise ValueError("ROM game code differs from the profile")
 
 
 def load_profile(path: str | Path) -> GameProfile:

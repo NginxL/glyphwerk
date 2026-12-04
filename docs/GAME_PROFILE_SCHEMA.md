@@ -9,6 +9,9 @@ All ROM-specific offsets live in JSON profiles under `profiles/`. Never hardcode
 | `schema_version` | `int` | Yes | Must be `1`. |
 | `profile_id` | `string` | Yes | Machine-readable profile identifier (e.g. `firered_bpre_rev0`). |
 | `title` | `string` | No | Human-readable label. |
+| `status` | `string` | No | `verified` (default for existing profiles) or `planning`. Mutation and native print gates reject planning profiles. |
+| `character_table` | `string` | No | Inventory identifier. `gen3_pcs_western` is currently the implemented codec. |
+| `pointer_kinds` | `array` | No | Expected families to survey: `aligned_4b`, `xse_script`, `thumb_literal`. These are not assertions about any given offset. |
 | `rom_base_addr` | `hex/int` | No | GBA ROM bus mapping base (default `"0x08000000"`). |
 | `rom_max_size` | `int` | No | Maximum ROM size in bytes (`16777216` for 16 MB, `33554432` for 32 MB). |
 | `header_guard_end` | `hex/int` | No | End of protected GBA ROM header (default `"0x00000200"`). |
@@ -28,3 +31,5 @@ All ROM-specific offsets live in JSON profiles under `profiles/`. Never hardcode
 Machine-specific settings (emulator path, runtime folder, start state, capture size) do not belong in a profile, which is public and describes the game. Pass them as environment variables instead.
 
 See [`profiles/firered_bpre.json`](../profiles/firered_bpre.json) and [`profiles/cfru_template.json`](../profiles/cfru_template.json) for complete examples.
+
+The [Emerald template](../profiles/emerald_bpee_template.json) and the CFRU template are planning inputs. Before validating a derivative, pin its exact base hash in an operations file and confirm the font tables, window dimensions and reference classes against that build. The [Russian](../profiles/languages/ru.json) and [Simplified Chinese](../profiles/languages/zh-Hans.json) JSON examples are engineering plans. The Western codec does not automatically implement those fonts or encodings. See [planning new languages](LANGUAGE_PROFILES.md).
