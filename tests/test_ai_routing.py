@@ -58,6 +58,18 @@ def test_failover_to_next_provider_and_circuit_breaker(echo):
     assert result.usage["ok"]["calls"] == 3 and result.calls == 5
 
 
+def test_every_provider_failing_names_the_last_error():
+    def caller(spec, prompt, *, system):
+        raise RuntimeError(f"{spec['model']} is down")
+
+    config = {"providers": {"a": {"kind": "openai", "model": "a"}, "b": {"kind": "openai", "model": "b"}},
+              "roles": {"translate": ["a", "b"]}}
+    router = ai.Router(config, "translate", ai.Budget(), caller=caller)
+    with pytest.raises(ai.NoProviderAvailable, match=r"^No provider available: a: failed: a is down; b: failed: b is down$"):
+        router.call("s", "p")
+    assert router.usage["a"]["failures"] == 1 and router.usage["b"]["failures"] == 1
+
+
 def test_quota_aware_routing_skips_exhausted_subscription(echo, quota):
     config = {"providers": {"sub-a": {**echo, "quota_account": "acc-a"}, "sub-b": {**echo, "quota_account": "acc-b"}},
               "roles": {"translate": ["sub-a", "sub-b"]}}

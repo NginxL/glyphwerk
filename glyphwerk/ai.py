@@ -227,9 +227,11 @@ class Router:
                     self._busy[name] += 1
                     return name
                 if not busy:
-                    tried_note = f"; tried: {', '.join(sorted(tried))}" if tried else ""
+                    for name in self.chain:
+                        if name in tried:
+                            reasons[name] = "failed: " + self.usage[name].get("last_error", "unknown error")
                     raise NoProviderAvailable("No provider available: " + "; ".join(
-                        f"{n}: {r}" for n, r in reasons.items()) + tried_note)
+                        f"{n}: {r}" for n, r in reasons.items()))
                 self._cond.wait()
 
     def call(self, system: str, prompt: str) -> tuple[str, dict[str, str]]:
