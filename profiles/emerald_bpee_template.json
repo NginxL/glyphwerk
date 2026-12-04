@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "profile_id": "emerald_bpee_template",
+  "title": "GBA Gen 3 Emerald (BPEE) Discovery Profile",
+  "status": "planning",
+  "character_table": "gen3_pcs_western",
+  "pointer_kinds": ["aligned_4b", "xse_script", "thumb_literal"],
+  "rom_game_code": "BPEE",
+  "rom_base_addr": "0x08000000",
+  "rom_max_size": 16777216,
+  "header_guard_end": "0x00000200",
+  "font_widths_table": null,
+  "strcpy_addr": null,
+  "script_banks": [],
+  "free_space": {"reserved_ranges": []},
+  "windows": {
+    "field_message_probe": {"max_line_px": 208, "max_lines": 2},
+    "pokedex_probe": {"max_line_px": 216, "max_lines": 3}
+  },
+  "buffer_max_px": {"default": 60},
+  "_note": "Illustrative width targets. Measure the native font and window in the pinned ROM before promotion."
+}

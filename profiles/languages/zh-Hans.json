@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "language_tag": "zh-Hans",
+  "status": "planning",
+  "unicode_normalization": "NFC",
+  "repertoire": "extracted per corpus; count before allocating code points",
+  "baseline_source_characters": " 0123456789，。！？、：；（）《》…",
+  "font": {"glyph_width_px": 12, "glyph_height_px": 12, "storage_tile_width_px": 16, "storage_tile_height_px": 16, "bits_per_pixel": 2, "license_to_verify": "OFL-1.1"},
+  "encoding": {"strategy": "reserved lead plus indexed glyph ranges with explicit engine support", "bytes_per_glyph": 2},
+  "first_probe": ["下一步", "保存成功", "第３页"],
+  "unsupported_policy": "reject",
+  "planned_bitmap_bytes_per_glyph": 64
+}
